@@ -1,0 +1,58 @@
+// Builds the whole thing into one HTML file, physics worker, bakes, fonts and all:
+// dist-single/aftershock.html. For a Claude artifact, or handing somebody a copy without deploying.
+import { build } from 'esbuild';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
+
+/** Replaces a module with other source, looked up by the end of its path. */
+const swap = (file, contents) => ({
+  name: `swap-${file}`,
+  setup(b) {
+    b.onLoad({ filter: new RegExp(`${file}\\.ts$`) }, () => ({ contents, loader: 'ts', resolveDir: process.cwd() }));
+  },
+});
+const shared = { bundle: true, minify: true, format: 'iife', target: 'es2022', write: false, outdir: 'out', logOverride: { 'empty-import-meta': 'silent' } };
+
+const bakes = (await readdir('public/bake')).filter((f) => f.endsWith('.bin'));
+const worker = await build({
+  ...shared,
+  entryPoints: ['src/sim/worker.ts'],
+  loader: { '.bin': 'binary' },
+  plugins: [swap('bakes', `
+    ${bakes.map((f, i) => `import b${i} from './public/bake/${f}';`).join('\n')}
+    const all: Record<string, Uint8Array> = { ${bakes.map((f, i) => `'${f}': b${i}`).join(', ')} };
+    export const readBake = async (name: string) => all[name].slice().buffer;
+  `)],
+});
+const page = await build({
+  ...shared,
+  entryPoints: ['src/main.tsx'],
+  jsx: 'automatic',
+  loader: { '.woff2': 'dataurl', '.woff': 'empty' },
+  define: { 'process.env.NODE_ENV': '"production"' },
+  plugins: [swap('spawn', `
+    export const spawnWorker = () =>
+      new Worker(URL.createObjectURL(new Blob([document.getElementById('worker')!.textContent!], { type: 'text/javascript' })));
+  `)],
+});
+const text = (result, ext) => result.outputFiles.find((f) => f.path.endsWith(ext)).text;
+const script = (js) => js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
+
+const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Aftershock</title>
+<meta name="claude:search" content="Aftershock, a 3D physics stress test for a candy store wrecked by an earthquake. Walk through heaps of up to 8,000 candy bars, gum, taffy and spheres in first person and kick them around, with a joystick on a phone or WASD on a computer. Shows live frame rate and physics timings, with a benchmark, a ten-minute soak and a results table to copy.">
+<style>${text(page, '.css')}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/plain" id="worker">${script(text(worker, '.js'))}</script>
+<script>${script(text(page, '.js'))}</script>
+</body>
+</html>
+`;
+await mkdir('dist-single', { recursive: true });
+await writeFile('dist-single/aftershock.html', html);
+console.log(`dist-single/aftershock.html, ${(html.length / 1024 / 1024).toFixed(1)} MB`);

@@ -1,5 +1,6 @@
 // Runs the physics off the main thread at a fixed 60 Hz and posts back only what moved.
 import { PHYSICS } from '../config.ts';
+import { readBake } from './bakes.ts';
 import { varietiesFor } from './items.ts';
 import { MOVED_STRIDE, type FromWorker, type Load, type ToWorker } from './protocol.ts';
 import { STRIDE, bakeName } from './stock.ts';
@@ -23,9 +24,8 @@ async function bake(load: Load): Promise<Float32Array> {
   const name = bakeName(load.count, load.layout);
   const have = baked.get(name);
   if (have) return have;
-  const response = await fetch(`${import.meta.env.BASE_URL}bake/${name}`);
-  const data = await response.arrayBuffer();
-  if (!response.ok || data.byteLength !== load.count * STRIDE * 4) throw new Error(`Could not load ${name}`);
+  const data = await readBake(name);
+  if (data.byteLength !== load.count * STRIDE * 4) throw new Error(`Could not load ${name}`);
   const transforms = new Float32Array(data);
   baked.set(name, transforms);
   return transforms;

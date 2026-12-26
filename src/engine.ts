@@ -6,6 +6,7 @@ import {
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
 import { varietiesFor } from './sim/items.ts';
 import type { FromWorker, Load, StepMessage, ToWorker } from './sim/protocol.ts';
+import { spawnWorker } from './sim/spawn.ts';
 import { Controls } from './view/controls.ts';
 import { Recording, mean, percentile, rates } from './view/meter.ts';
 import { Playback } from './view/playback.ts';
@@ -29,6 +30,8 @@ export interface EngineState {
   readout: Readout;
   /** What the harness is doing, or null when a person is playing. */
   job: { kind: 'benchmark' | 'soak'; label: string; progress: number } | null;
+  /** The browser would not promise to keep the screen on, so somebody has to keep poking it. */
+  mayDoze: boolean;
   rows: Row[];
   soak: SoakRow[];
   soakLoad: Load | null;
@@ -72,9 +75,9 @@ export class Engine {
       load: { count: 3000, layout: 'heaps', dormant: isPhone },
       loading: true,
       readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
-      job: null, rows: loadRows(), soak: [], soakLoad: null, notice: null,
+      job: null, mayDoze: false, rows: loadRows(), soak: [], soakLoad: null, notice: null,
     };
-    this.worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+    this.worker = spawnWorker();
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
     this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
     window.addEventListener('resize', this.resize);
@@ -264,6 +267,7 @@ export class Engine {
     try {
       // Without this a phone turns itself off half way through, because nobody is touching it.
       this.wakeLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
+      this.set({ mayDoze: isPhone && !this.wakeLock });
       await body();
     } catch (error) {
       this.set({ notice: error instanceof Error ? error.message : String(error) });

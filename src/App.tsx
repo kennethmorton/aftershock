@@ -112,6 +112,7 @@ function Hud({ engine }: { engine: Engine }) {
         </div>
       )}
 
+      {job && state.mayDoze && <p className="hint">Tap the screen now and then, or the phone will go to sleep.</p>}
       {state.loading && !job && <p className="toast" role="status">Wrecking the store…</p>}
       {state.notice && (
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>

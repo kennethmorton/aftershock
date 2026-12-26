@@ -17,6 +17,7 @@ npm test         # the bakes, the physics, the playback
 npm run build    # type-check and build into dist/
 npm run stress   # the benchmark walk with no screen, for comparing physics changes
 npm run bake     # drop everything again and save where it lands, into public/bake/
+npm run single   # all of it in one HTML file, dist-single/aftershock.html
 npm run deploy   # build and publish by hand
 ```
 
