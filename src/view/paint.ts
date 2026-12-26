@@ -12,6 +12,6 @@ export function draw2d(width: number, height: number, draw: (g: CanvasRenderingC
 export function paint(width: number, height: number, draw: (g: CanvasRenderingContext2D) => void): CanvasTexture {
   const texture = new CanvasTexture(draw2d(width, height, draw));
   texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   return texture;
 }

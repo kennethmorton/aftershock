@@ -74,11 +74,10 @@ export const varietyName = (v: number) => {
 };
 export const kindOf = (v: number) => VARIETIES[v].kind.id;
 
-/** Pieces of a variety in the store: exactly what a slot of its kind holds. */
-export const stockOf = (v: number) => {
-  const s = STACK[kindOf(v)];
-  return s ? s.across * s.high * s.deep : 0;
-};
+/** Pieces that fill one slot of a kind. */
+export const slotful = (kind: string) => STACK[kind].across * STACK[kind].high * STACK[kind].deep;
+/** Pieces of a variety in the store: exactly what fills all the slots it gets. */
+export const stockOf = (v: number) => (STACK[kindOf(v)] ? slotful(kindOf(v)) * STACK[kindOf(v)].slots : 0);
 export const STORE_COUNT = VARIETIES.reduce((sum, _, v) => sum + stockOf(v), 0);
 
 /** The colour of a sphere, 0 to 4. The two sphere candies share their five colours. */

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MOVED_STRIDE, type StepMessage } from '../src/sim/protocol.ts';
+import { VIEW } from '../src/config.ts';
 import { rates } from '../src/view/meter.ts';
 import { Playback } from '../src/view/playback.ts';
+import { Sharpness } from '../src/view/sharpness.ts';
 
 test('1% low is the slowest hundredth of frames, not the average', () => {
   const frames = [...Array(198).fill(10), 100, 100];
@@ -40,4 +42,49 @@ test('playback moves items smoothly, never backwards, and finishes at rest', () 
   assert.ok(biggest < 0.12, `jumped ${biggest}`);
   assert.ok(draws < 140, `still redrawing a resting item: ${draws}`);
   assert.ok(returned > 140);
+});
+
+/** Runs a screen for some minutes. `fps` is told how sharp the picture is. Returns the lowest ratio seen, and how many ticks were below the best. */
+const watch = (s: Sharpness, minutes: number, fps: (ratio: number) => number) => {
+  let least = s.ratio;
+  let blurry = 0;
+  const best = s.ratio;
+  for (let n = 0; n < minutes * 150; n++) {
+    s.tick(fps(s.ratio));
+    least = Math.min(least, s.ratio);
+    if (s.ratio < best) blurry++;
+  }
+  return { least, blurry };
+};
+
+test('the picture is as sharp as the screen, within reason', () => {
+  const s = new Sharpness();
+  s.fit(390, 844, 3);
+  assert.equal(s.ratio, 3);
+  // A phone unfolded has more pixels than there is any use for, but only just.
+  s.fit(890, 626, 3);
+  assert.ok(s.ratio > 2.8 && s.ratio ** 2 * 890 * 626 <= VIEW.maxPixels * 1.001, String(s.ratio));
+  s.fit(1280, 720, 1);
+  assert.equal(s.ratio, 1);
+  s.fit(3840, 2160, 1);
+  assert.equal(s.ratio, 1);
+});
+
+test('a phone that is only slow because it is saving power stays sharp', () => {
+  const s = new Sharpness();
+  s.fit(390, 844, 3);
+  const { blurry } = watch(s, 10, () => 30);
+  assert.equal(s.ratio, 3);
+  assert.ok(blurry < 40, `blurry for ${blurry} ticks of 1500`);
+});
+
+test('a phone that cannot draw that much draws less, and gets it back when it can', () => {
+  const s = new Sharpness();
+  s.fit(390, 844, 3);
+  watch(s, 5, (ratio) => Math.min(60, 300 / ratio ** 2));
+  assert.ok(s.ratio < 2.6 && s.ratio > 1.7, String(s.ratio));
+  watch(s, 60, () => 60);
+  assert.equal(s.ratio, 3);
+  // Never below what it takes to read a wrapper.
+  assert.ok(watch(s, 5, (ratio) => 40 / ratio ** 2).least >= VIEW.minPixelRatio);
 });

@@ -1,7 +1,7 @@
 // Picking up, putting down, and the powers that move things. All scripted motion: an item leaves
 // physics, follows a path, and goes back to physics or into the basket at the end. No DOM in here.
-import { HANDS, PLAYER, POWERS, SHELF, SHELVES } from '../config.ts';
-import { VARIETIES, extents, kindOf, rng, sphereColour } from './items.ts';
+import { HANDS, PLAYER, POWERS, SHELF, SHELVES, STACK } from '../config.ts';
+import { VARIETIES, extents, kindOf, rng, slotful, sphereColour } from './items.ts';
 import { SLOTS, facing, kindAt, spot } from './shelf.ts';
 import { furnitureAt, insideAny, sees } from './sight.ts';
 import { STRIDE } from './stock.ts';
@@ -29,9 +29,19 @@ const patch = (n: number, gap: number): [number, number] => {
   return [r * Math.cos(n * 2.39996), r * Math.sin(n * 2.39996)];
 };
 
-/** Whether a variety may go in a slot: its own one, or any free one on a shelf for its kind if it has none. */
-export function fits(claims: number[], slot: number, variety: number): boolean {
-  return claims[slot] === variety || (claims[slot] < 0 && kindAt(slot) === kindOf(variety) && !claims.includes(variety));
+/**
+ * Whether a variety may go in a slot holding `count`: one of its own that has room, or a free one on a rack
+ * for its kind, as long as it has not had its share. Nobody can use the slots up wrongly, because every slot
+ * of a kind holds the same, and every variety's share of them holds exactly all of it.
+ */
+export function fits(claims: ArrayLike<number>, count: number, slot: number, variety: number): boolean {
+  const kind = kindOf(variety);
+  if (kindAt(slot) !== kind) return false;
+  if (claims[slot] === variety) return count < slotful(kind);
+  if (claims[slot] >= 0) return false;
+  let has = 0;
+  for (let i = 0; i < claims.length; i++) if (claims[i] === variety) has++;
+  return has < STACK[kind].slots;
 }
 
 export class Hands {
@@ -51,6 +61,8 @@ export class Hands {
   /** How far the player can get at things, and how many the magnet takes. */
   reach = Infinity;
   pull: number = POWERS.magnet.most;
+  /** How many come when called. */
+  call: number = POWERS.summon.most;
   private world: StoreWorld;
   private varieties: Uint8Array;
   private scripts = new Map<number, Script>();
@@ -103,7 +115,7 @@ export class Hands {
   shelve(item: number, slot: number, [x, y, z]: [number, number, number]): boolean {
     const at = this.basket.indexOf(item);
     const variety = this.varieties[item];
-    if (at < 0 || !fits(this.claims, slot, variety)) return false;
+    if (at < 0 || !fits(this.claims, this.given[slot], slot, variety)) return false;
     this.basket.splice(at, 1);
     this.basketChanged = true;
     this.claims[slot] = variety;
@@ -133,16 +145,17 @@ export class Hands {
     return true;
   }
 
-  /** Picks up from a save: which items are held and which are on the shelves. The world must agree. */
-  restore(where: Uint8Array, claims: number[]) {
+  /** Picks up from a save: which items are held, which are on the racks, and how many are in each slot. The world must agree. */
+  restore(where: Uint8Array, claims: number[], counts: number[]) {
     claims.forEach((variety, slot) => (this.claims[slot] = variety));
     where.forEach((place, item) => {
       if (place === HELD) {
         this.basket.push(item);
         this.pose(item)[1] = NOWHERE;
       } else if (place === SHELVED) {
-        const slot = this.claims.indexOf(this.varieties[item]);
-        this.pose(item).set([...spot(slot, this.given[slot]++), ...facing(this.varieties[item], slot)]);
+        const variety = this.varieties[item];
+        const slot = claims.findIndex((v, i) => v === variety && this.given[i] < counts[i]);
+        this.pose(item).set([...spot(slot, this.given[slot]++), ...facing(variety, slot)]);
       }
     });
     this.landed = [...this.given];
@@ -166,7 +179,8 @@ export class Hands {
   /** Pulls in the nearest target items that nothing is lying on. Returns how many. */
   summon(target: number): number {
     const { player, transforms: t } = this.world;
-    const { radius, most } = POWERS.summon;
+    const { radius } = POWERS.summon;
+    const { fixtures } = this.world.room;
     const near = new Nearby(this.world, player.x, player.z, radius + 0.1);
     const found: { item: number; d: number }[] = [];
     for (const item of near.items) {
@@ -175,8 +189,13 @@ export class Hands {
       if (d < radius && !near.covered(item)) found.push({ item, d });
     }
     found.sort((a, b) => a.d - b.d);
-    const taken = found.slice(0, Math.min(most, Math.max(0, this.room)));
-    taken.forEach(({ item, d }, n) => this.fetch(item, n * 2, HANDS.grabSteps + Math.round(d * 5)));
+    const taken = found.slice(0, Math.min(this.call, Math.max(0, this.room)));
+    taken.forEach(({ item, d }, n) => {
+      // Up and over, if there is something in the way.
+      const o = item * STRIDE;
+      const open = sees(fixtures, [player.x, PLAYER.eye, player.z], [t[o], t[o + 1], t[o + 2]]);
+      this.fetch(item, n * 2, HANDS.grabSteps + Math.round(d * 5), open ? 0.25 : 1.9);
+    });
     return taken.length;
   }
 
@@ -267,7 +286,7 @@ export class Hands {
   }
 
   /** Flies an item to the basket. */
-  private fetch(item: number, delay: number, steps = HANDS.grabSteps) {
+  private fetch(item: number, delay: number, steps = HANDS.grabSteps, arc = 0.25) {
     const { world } = this;
     const from = this.pose(item).slice();
     const lying = world.lying(item);
@@ -277,7 +296,7 @@ export class Hands {
       if (Math.hypot(from[0] - world.player.x, from[2] - world.player.z) < Math.max(world.room.reach, Math.min(9, this.reach))) world.stir(from[0], from[2], 0.25, 1.5);
     }
     this.incoming++;
-    this.fly(item, from, () => [world.player.x, 0.95, world.player.z], steps, delay, 0.25, () => {
+    this.fly(item, from, () => [world.player.x, 0.95, world.player.z], steps, delay, arc, () => {
       this.incoming--;
       this.basket.push(item);
       this.basketChanged = true;

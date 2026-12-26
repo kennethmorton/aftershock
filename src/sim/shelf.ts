@@ -29,9 +29,6 @@ export const slotsOf = (shelf: number) => SLOTS.flatMap((s, slot) => (s.shelf ==
 export const kindAt = (slot: number) => SHELVES[SLOTS[slot].shelf].kind;
 const FIRST = SHELVES.map((_, shelf) => SLOTS.findIndex((s) => s.shelf === shelf));
 
-/** Pieces in one full face of a slot: the design doc's row. */
-export const rowOf = (kind: string) => STACK[kind].across * STACK[kind].high;
-
 /** Half the size of a kind's pieces as they stand on the shelf: along it, up, and into it. */
 export function standing(kind: string): Vec {
   const { shape } = KINDS.find((k) => k.id === kind)!;
@@ -60,7 +57,7 @@ export function spot(slot: number, n: number): Vec {
   const { kind } = SHELVES[shelf];
   const { across, deep } = STACK[kind];
   const [wide, tall, thick] = standing(kind);
-  const row = rowOf(kind);
+  const row = across * STACK[kind].high;
   // Spread along the slot a little, but never so far that it stops looking like a stack.
   const pitch = Math.min(wide * 2 + 0.012, (SHELF.slotWidth - 0.012) / across);
   return toWorld(SHELVES[shelf], [

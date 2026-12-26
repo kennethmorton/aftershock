@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { BUDGET, PLAYER, REGISTER, SHELF, SHELVES, STACK, STORE } from '../src/config.ts';
 import { homes, newGame } from '../src/game.ts';
 import { HELD, Hands, Nearby, SHELVED } from '../src/sim/hands.ts';
-import { STORE_COUNT, kindOf, stockOf, varietiesFor } from '../src/sim/items.ts';
+import { STORE_COUNT, kindOf, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
 import { SLOTS, facing, kindAt, slotAt, slotsOf, spot, standing, toLocal, toWorld, widthOf } from '../src/sim/shelf.ts';
 import { STRIDE, bakeName } from '../src/sim/stock.ts';
 import { insideAny, sees } from '../src/sim/sight.ts';
@@ -15,13 +15,13 @@ const varieties = varietiesFor(STORE_COUNT, 'store');
 const baked = new Float32Array(new Uint8Array(readFileSync(new URL(`../public/bake/${bakeName(STORE_COUNT, 'store')}`, import.meta.url))).buffer);
 const { halfX, halfZ, fixtures } = STORE;
 
-function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number[] } = {}) {
-  const { where, claims = newGame().claims, dormant = true } = options;
+function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number[]; counts?: number[] } = {}) {
+  const { where, claims = newGame().claims, counts = newGame().counts, dormant = true } = options;
   const world = new StoreWorld(varieties, baked, {
     asleep: !where, dormant: dormant && !where, room: STORE, away: where && ((i) => where[i] !== 0),
   });
   const hands = new Hands(world, varieties);
-  if (where) hands.restore(where, claims);
+  if (where) hands.restore(where, claims, counts);
   const run = (steps: number) => {
     for (let i = 0; i < steps; i++) {
       hands.step();
@@ -55,7 +55,7 @@ function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number
 const allOf = (kind: string) => [...new Set(varieties)].filter((v) => kindOf(v) === kind).sort((a, b) => a - b);
 
 test('the stock fills every slot exactly', () => {
-  assert.ok(STORE_COUNT > 2500 && STORE_COUNT <= 3000, String(STORE_COUNT));
+  assert.ok(STORE_COUNT > 2500 && STORE_COUNT <= 3500, String(STORE_COUNT));
   SHELVES.forEach((s, shelf) => assert.equal(slotsOf(shelf).length, s.columns * SHELF.boards.length));
   for (const v of new Set(varieties)) assert.equal(varieties.filter((x) => x === v).length, stockOf(v));
 });
@@ -64,7 +64,7 @@ test('no two places on a shelf overlap, and all are inside it', () => {
   for (const [shelf, s] of SHELVES.entries()) {
     const kinds = allOf(s.kind);
     const size = standing(s.kind);
-    const all = slotsOf(shelf).flatMap((slot) => Array.from({ length: stockOf(kinds[0]) }, (_, n) => ({ slot, at: spot(slot, n) })));
+    const all = slotsOf(shelf).flatMap((slot) => Array.from({ length: slotful(s.kind) }, (_, n) => ({ slot, at: spot(slot, n) })));
     const local = all.map(({ at }) => [toLocal(s, at[0], at[2])[0], at[1], toLocal(s, at[0], at[2])[1]]);
     all.forEach(({ slot }, i) => {
       const [x, y, z] = local[i];
@@ -106,7 +106,7 @@ test('every shelf and the register can be walked up to, and no two pieces of fur
   for (let x = -halfX + 0.4; x < halfX; x += 0.2) for (let z = -halfZ + 0.4; z < halfZ; z += 0.2) {
     if (free(x, z)) assert.ok(seen.has(key(x, z)), `cannot get to ${x} ${z}`);
   }
-  assert.ok(new Set(SHELVES.map((s) => s.yaw)).size === 4, 'some facing each way');
+  assert.ok(new Set(SHELVES.map((s) => `${Math.round(Math.sin(s.yaw))} ${Math.round(Math.cos(s.yaw))}`)).size === 4, 'some facing each way');
 });
 
 test('the bake is asleep, reachable, and light enough for a phone', () => {
@@ -164,12 +164,19 @@ test('a slot goes to the first right piece, and nothing wrong ever gets in', () 
   assert.ok(hands.shelve(one[0], bars[3], from));
   // Before the first has even landed.
   assert.ok(!hands.shelve(two[0], bars[3], from), 'two sorts in one slot');
-  assert.ok(!hands.shelve(one[1], bars[0], from), 'one sort in two slots');
   assert.ok(hands.shelve(one[1], bars[3], from));
   assert.ok(hands.shelve(two[0], bars[0], from));
   run(30);
   assert.deepEqual(hands.basket, [two[1]]);
-  assert.deepEqual(hands.placed.map((p) => [p.slot, p.count]).sort(), [[bars[0], 1], [bars[3], 1], [bars[3], 2]].sort());
+  assert.deepEqual(hands.placed.splice(0).map((p) => [p.slot, p.count]).sort(), [[bars[0], 1], [bars[3], 1], [bars[3], 2]].sort());
+  // A slot takes no more than it holds, and a variety no more slots than its share.
+  hands.capacity = 40;
+  for (const i of one.slice(2, 16)) assert.ok(hands.grab(i));
+  run(40);
+  for (const i of one.slice(2, 10)) assert.ok(hands.shelve(i, bars[3], from));
+  assert.ok(!hands.shelve(one[10], bars[3], from), 'eleven in a slot for ten');
+  for (const [n, i] of one.slice(10, 13).entries()) assert.ok(hands.shelve(i, bars[4 + n], from));
+  assert.ok(!hands.shelve(one[13], bars[7], from), 'five slots for one brand');
   world.free();
 });
 
@@ -178,17 +185,24 @@ test('a whole kind can be shelved, forty at a time, and the rest stays sound', (
   hands.capacity = 40;
   const slots = SLOTS.flatMap((_, slot) => (kindAt(slot) === 'taffy' ? [slot] : []));
   const kinds = allOf('taffy');
-  const slotFor = (i: number) => slots[kinds.indexOf(varieties[i])];
+  const used = new Map<number, number>();
+  const slotOf = new Map<number, number>();
   const mine = Array.from(varieties.keys()).filter((i) => kindOf(varieties[i]) === 'taffy');
   for (let n = 0; n < mine.length; n += 40) {
     for (const i of mine.slice(n, n + 40)) assert.ok(hands.grab(i));
     run(20);
-    for (const i of mine.slice(n, n + 40)) assert.ok(hands.shelve(i, slotFor(i), [0, 1, 0]));
-    assert.ok(!hands.shelve(mine[n], slotFor(mine[n]), [0, 1, 0]), 'shelved twice');
+    for (const i of mine.slice(n, n + 40)) {
+      const v = varieties[i];
+      const nth = used.get(v) ?? 0;
+      used.set(v, nth + 1);
+      slotOf.set(i, slots[kinds.indexOf(v) * STACK.taffy.slots + Math.floor(nth / slotful('taffy'))]);
+      assert.ok(hands.shelve(i, slotOf.get(i)!, [0, 1, 0]));
+    }
+    assert.ok(!hands.shelve(mine[n], slotOf.get(mine[n])!, [0, 1, 0]), 'shelved twice');
     run(16);
   }
   assert.equal(hands.placed.length, mine.length);
-  for (const v of kinds) assert.ok(hands.placed.some((p) => p.slot === slots[kinds.indexOf(v)] && p.count === stockOf(v)));
+  for (const slot of slots) assert.ok(hands.placed.some((p) => p.slot === slot && p.count === slotful('taffy')));
   sound();
   world.free();
 });
@@ -198,8 +212,15 @@ test('a store with pieces gone from it settles with nothing left hanging', () =>
   const where = varieties.map((v) => (['bar', 'mint'].includes(kindOf(v)) ? SHELVED : 0));
   Array.from(varieties.keys()).filter((i) => !where[i]).slice(0, 5).forEach((i) => (where[i] = HELD));
   const claims = newGame().claims;
-  for (const v of [...allOf('bar'), ...allOf('mint')]) claims[homes({ ...newGame(), claims }, v).at(-1)!] = v;
-  const { world, hands, run, at, sound } = setup({ where, claims });
+  const counts = newGame().counts;
+  for (const v of [...allOf('bar'), ...allOf('mint')]) {
+    for (let left = stockOf(v); left; left -= slotful(kindOf(v))) {
+      const slot = homes({ ...newGame(), claims, counts }, v).at(-1)!;
+      claims[slot] = v;
+      counts[slot] = slotful(kindOf(v));
+    }
+  }
+  const { world, hands, run, at, sound } = setup({ where, claims, counts });
   assert.equal(hands.basket.length, 5);
   run(10);
   sound();
@@ -209,7 +230,7 @@ test('a store with pieces gone from it settles with nothing left hanging', () =>
   // Held ones go on from where they were.
   hands.capacity = 5;
   assert.ok(!hands.grab(Array.from(varieties.keys()).find((i) => world.lying(i))!));
-  const slot = homes({ ...newGame(), claims }, varieties[hands.basket[0]])[0];
+  const slot = homes({ ...newGame(), claims, counts }, varieties[hands.basket[0]])[0];
   assert.ok(hands.shelve(hands.basket[0], slot, [0, 1, 0]));
   run(20);
   assert.deepEqual(hands.placed, [{ slot, count: 1 }]);
@@ -224,12 +245,12 @@ test('the magnet does not pull through walls, and takes no more than it was boug
   const { player } = world;
   // Hard against a wall, looking at it.
   player.x = 6 + 0.07 + PLAYER.radius + 0.02;
-  player.z = -3;
+  player.z = 4.8;
   run(30);
-  assert.equal(hands.magnet(5.2, -3), 3);
+  assert.equal(hands.magnet(5.2, 4.8), 3);
   hands.pull = 20;
   const before = new Map(Array.from(varieties.keys()).map((i) => [i, [...at(i)] as [number, number, number]]));
-  hands.magnet(5.2, -3);
+  hands.magnet(5.2, 4.8);
   run(60);
   assert.ok(hands.basket.length > 3);
   for (const i of hands.basket.slice(3)) assert.ok(sees(fixtures, [player.x, PLAYER.eye, player.z], before.get(i)!), `piece ${i} came through the wall`);
@@ -242,8 +263,8 @@ test('things tipped out against a wall land on the near side of it', () => {
   for (let i = 0; i < 12; i++) hands.grab(i);
   run(20);
   world.player.x = 6.4;
-  world.player.z = -3;
-  hands.tip(5.8, -3);
+  world.player.z = 4.8;
+  hands.tip(5.8, 4.8);
   run(60);
   // They will not lie still under the player's feet.
   world.wish.x = 1;

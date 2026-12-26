@@ -35,10 +35,10 @@ async function bake(load: Load): Promise<Float32Array> {
   return transforms;
 }
 
-function tune({ speed, capacity, reach, pull }: Tuning) {
+function tune({ speed, capacity, reach, pull, call }: Tuning) {
   if (!world || !hands) return;
   world.speed = speed;
-  Object.assign(hands, { capacity, reach, pull });
+  Object.assign(hands, { capacity, reach, pull, call });
 }
 
 async function load(message: Extract<ToWorker, { type: 'load' }>) {
@@ -57,7 +57,7 @@ async function load(message: Extract<ToWorker, { type: 'load' }>) {
       away: restore && ((i) => restore.where[i] !== 0),
     });
     hands = new Hands(world, varieties);
-    if (restore) hands.restore(restore.where, restore.claims);
+    if (restore) hands.restore(restore.where, restore.claims, restore.counts);
     tune(message.tuning);
     if (loose) {
       for (let n = 0; n < SETTLE_STEPS && (n < 5 || world.stats.awake); n++) world.step();

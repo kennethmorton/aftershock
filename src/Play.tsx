@@ -10,11 +10,16 @@ const POWER_NAMES: [Power, string][] = [
 ];
 
 /** Drains and counts down while it recharges. The readout redraws it a few times a second. */
-export function PowerButton({ engine, power, name, hotkey }: { engine: Engine; power: Power; name: string; hotkey: string }) {
+export function PowerButton({ engine, power, name, hotkey, seeks }: {
+  engine: Engine; power: Power; name: string; hotkey: string;
+  /** Shows what it will go looking for. */
+  seeks?: boolean;
+}) {
   const left = Math.max(0, (engine.state.ready[power] - performance.now()) / 1000);
   return (
     <button className="power" disabled={left > 0} onClick={() => engine.power(power)}>
       <i style={{ height: `${(left / POWERS[power].cooldown) * 100}%` }} />
+      {seeks && engine.wanted !== null && <img src={picture(engine.wanted)} alt={varietyName(engine.wanted)} />}
       <span>{name}{left > 0 ? <small>{Math.ceil(left)}</small> : !isPhone && <small>{hotkey}</small>}</span>
     </button>
   );

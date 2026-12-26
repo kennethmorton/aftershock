@@ -2,10 +2,11 @@
 
 An earthquake has wrecked a candy store and you put it back in order. A 3D browser game for phones and computers with thousands of real physics objects.
 
-`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 3,
-changed after the first playtests**: 2,920 packaged pieces in 84 varieties of seven kinds, 18
-shelves in a store with aisles and corners, money, 61 goals, seven upgrades and saving. The loose
-candy, the jars and the other powers come later.
+`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 4,
+changed after two rounds of playtests**: 3,262 packaged pieces in 84 brands of seven kinds, 54 racks
+with 322 slots, in a store with aisles, corners and things on the walls, plus money, goals, nine
+upgrades and saving. The loose candy and the jars come later. Of the three wands in the brief,
+Levitate became the magnet, and Reveal and Summon are the X-ray and "Come here" at the register.
 
 Milestone 1, the stress test, is still in the menu. Its question is still open: **the store's
 object budget is a guess until somebody runs the benchmark on a real phone.** With dormant zones on it
@@ -20,13 +21,17 @@ brand goes in which slot is up to the player, and nothing says what kind a goofy
 
 - The wrong kind for a rack bounces back.
 - The first piece in an empty slot *claims* it. The slot gets that brand's label, and from then on
-  takes nothing else. That brand goes nowhere else.
-- There are exactly as many slots for a kind as it has varieties, so nobody can paint themselves
-  into a corner by choosing one blank slot over another.
+  takes nothing else.
+- A slot is small, one good-looking face of candy, so every brand gets several of them: three to
+  five, set by `STACK`. They can be anywhere on the racks for its kind.
+- Every slot of a kind holds the same, and a brand's share of them holds exactly all of it. So
+  however the slots are given out, nobody can paint themselves into a corner. A test tries.
 
 Goals pay once each. The first one not done is always on screen, and the last three in `GOALS` stay
 secret until they happen. Conveniences are bought: stacking the basket, showing only what fits the
-shelf, outlining more of the same, being pointed to the right shelf, and the magnet.
+shelf, outlining more of the same, being pointed to the right shelf, the magnet, seeing one brand through
+everything, and calling it over. Those last two and the outline look for whatever was picked up last.
+Tapping a label on a rack changes that, which is how to find the last few of something.
 
 | | Phone | Computer |
 |---|---|---|
@@ -34,11 +39,12 @@ shelf, outlining more of the same, being pointed to the right shelf, and the mag
 | Pick up | tap a piece | click |
 | Sort | walk into a shelf with something in the basket | the same |
 | Place | drag a piece to a slot, or tap it and then the slot | the same, with the mouse |
+| Move to the rack beside it | tap that rack | the same |
 | Leave the shelf | empty the basket, or Step back | the same, or S |
 | Tip the basket out | Tip out. With a piece tapped, Drop it | Q |
 | Spend money | walk up to the register | the same, then E |
 | See the goals | tap the goal, top left | the same, or G |
-| Magnet, once bought | the button | F |
+| Magnet, X-ray, Summon, once bought | the buttons | F, R, C |
 
 The camera looks down by itself at a heap you walk up to, until you drag the view up or down.
 It leaves a captured mouse alone. The shelves work in portrait as well as landscape.
@@ -53,13 +59,21 @@ The game saves after every trip to a shelf, after spending, and when the page is
 goes in local storage and not IndexedDB, which the brief asked for, because it has to be written
 before a phone finishes closing the page. A save is about 60 KB and has every piece where it lay.
 
-A save code is about 700 characters. It has the money, the upgrades, the goals, which slot is whose
+A save code is about 1,300 characters. It has the money, the upgrades, the goals, which slot is whose
 and what is on the shelves, but not where the rest was lying, so that goes back to where the
 earthquake left it.
 
 Both name pieces, slots and goals by number. **Changing the stock, the shelves or their order
 (`SHELVES`, `STACK`, `KINDS`, `varietiesFor`) breaks every saved game,** so bump `VERSION` and
 `PREFIX` in `src/game.ts`. New goals are safe at the end of `GOALS` and nowhere else.
+Saves from before the 54 racks (version 2) keep their money and upgrades and get a fresh earthquake.
+
+## Sharpness
+
+The picture is drawn with as many pixels as the screen has, up to 4.8 million of them. That is nearly
+all of an unfolded iPhone Duo. If the frame rate is under 50 for two seconds, `src/view/sharpness.ts` tries
+fewer, and **puts them back if that did not help,** because a phone in low power mode runs at 30 whatever
+it is asked to draw. When things pick up it tries more again. The Performance readout says what it is at.
 
 ## Running it
 
@@ -116,6 +130,9 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/sim/shelf.ts` | Where every piece on the shelves goes, and which slot a point belongs to. |
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
 | `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
+| `src/view/decor.ts` | The posters, the murals, what is painted on the floor and ceiling, and Gary. |
+| `src/view/atlas.ts` | Puts all of those, and the signs on the racks, on one texture and in one draw call. |
+| `src/view/sharpness.ts` | How many pixels to draw. |
 | `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
 | `src/view/wrappers.ts`, `emblem.ts` | What is printed on every variety, and the picture for each kind on the racks. |
 | `src/view/scene.ts` | Drawing. One InstancedMesh per kind, with every wrapper of it in one layered texture. |
@@ -159,4 +176,10 @@ All of these were learned the slow way, against Rapier 0.21.
 - **Everything is in one draw call per kind,** and which wrapper a piece has is a number on the
   instance. A shader that draws a mesh again, like the nose, has to check that number itself.
 - **A slot is claimed when a piece sets off, not when it lands,** by the page and the worker both.
-  Otherwise a second quick piece can claim another slot for the same variety.
+  So the page counts pieces in the air (`ahead` in the engine) when it asks what still fits. If the two
+  ever disagreed, a piece would hang in front of the shelf for ever.
+- **All 322 labels are on one texture,** and only the changed one is sent to the graphics chip. The
+  rack being sorted on to gets a second, sharper set laid over them.
+- **Anything new on the floor is a fixture in `STORE`,** so it needs a new bake, and it must not stand
+  where people sort. The tests check that every rack can still be walked up to.
+- **Posters never say what kind of candy a brand is.** That is the puzzle.

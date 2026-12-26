@@ -62,7 +62,7 @@ function clear(x: number, z: number, r: number): boolean {
   if (fixtures.some((f) => Math.hypot(Math.max(0, Math.abs(x - f.x) - f.halfX), Math.max(0, Math.abs(z - f.z) - f.halfZ)) < r)) return false;
   return !SHELVES.some((s) => {
     const [across, out] = toLocal(s, x, z);
-    return Math.abs(across) < widthOf(s) / 2 + 0.1 + r && out > -0.5 && out < 0.8 + r;
+    return Math.abs(across) < widthOf(s) / 2 + 0.1 + r && out > -0.3 && out < 0.25 + r;
   });
 }
 

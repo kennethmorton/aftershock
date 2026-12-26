@@ -32,7 +32,11 @@ export function Store({ engine }: { engine: Engine }) {
         <div className="actions">
           {engine.held > 0 && <button onClick={engine.discard}>{chosen === null ? 'Tip out' : 'Drop it'}</button>}
           {atRegister && <button className="go" onClick={() => engine.shop(true)}>Spend money</button>}
-          {valueOf(game, 'magnet') > 0 && <PowerButton engine={engine} power="magnet" name="Magnet" hotkey="F" />}
+          <div className="wands">
+            {valueOf(game, 'reveal') > 0 && <PowerButton engine={engine} power="reveal" name="X-ray" hotkey="R" seeks />}
+            {valueOf(game, 'summon') > 0 && <PowerButton engine={engine} power="summon" name="Summon" hotkey="C" seeks />}
+            {valueOf(game, 'magnet') > 0 && <PowerButton engine={engine} power="magnet" name="Magnet" hotkey="F" />}
+          </div>
         </div>
       )}
       {shopping ? <Shop engine={engine} /> : <Basket engine={engine} />}
@@ -80,7 +84,7 @@ function Intro({ engine }: { engine: Engine }) {
       <h1>So, there was an earthquake</h1>
       <p>
         {number(STORE_COUNT)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
-        the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for.
+        the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for, and every brand fills a few.
       </p>
       <p>The wrappers do not say what is inside. Good luck.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>

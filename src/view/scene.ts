@@ -4,14 +4,16 @@ import {
   IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
   RepeatWrapping, RingGeometry, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
 } from 'three';
-import { REGISTER, SHELVES, VIEW, type Room } from '../config.ts';
+import { SHELVES, VIEW, type Room } from '../config.ts';
 import { KINDS, VARIETIES, type Kind, type Shape } from '../sim/items.ts';
 import { toWorld, upright } from '../sim/shelf.ts';
 import { STRIDE } from '../sim/stock.ts';
+import { Atlas } from './atlas.ts';
 import type { Pose } from './camera.ts';
+import { decorate } from './decor.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
-import { Compass, Ghosts, ShelfView, dispose, furniture, sign } from './shelf.ts';
+import { Compass, Ghosts, Racks, dispose, furniture, rackSigns } from './shelf.ts';
 import { wrapperSheet, wrapperTexture } from './wrappers.ts';
 
 const SKY = '#f7e6d3';
@@ -58,17 +60,20 @@ export class StoreView {
 
   /** Reveal: the target variety drawn again on top of everything, swollen so it shows across the room. */
   private glow = new ShaderMaterial({
-    transparent: true, depthTest: false, depthWrite: false, uniforms: { time: { value: 0 }, only: { value: -1 } },
+    transparent: true, depthTest: false, depthWrite: false, uniforms: { time: { value: 0 }, only: { value: -1 }, top: { value: 1e3 } },
     vertexShader: `
       attribute float layer;
       uniform float only;
+      uniform float top;
       varying float facing;
       void main() {
         vec4 centre = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float swell = max(1.25, -centre.z * 0.4);
         vec4 at = modelViewMatrix * instanceMatrix * vec4(position * swell, 1.0);
         facing = normalize(normalMatrix * mat3(instanceMatrix) * normal).z;
-        gl_Position = layer == only ? projectionMatrix * at : vec4(0.0, 0.0, 2.0, 1.0);
+        // Not the ones in the basket, or already put away.
+        float high = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).y;
+        gl_Position = layer == only && high > 0.0 && high < top ? projectionMatrix * at : vec4(0.0, 0.0, 2.0, 1.0);
       }`,
     fragmentShader: `
       uniform float time;
@@ -119,8 +124,8 @@ export class StoreView {
   private ringUntil = 0;
   private room = new Group();
   private roomIn: Room | null = null;
-  /** One per shelf in the store, or none in the stress test. */
-  shelves: ShelfView[] = [];
+  /** What changes on the racks. There are none in the stress test. */
+  racks: Racks | null = null;
   private dockedAt = 0;
   private ghosts = new Ghosts();
   readonly compass = new Compass();
@@ -151,20 +156,26 @@ export class StoreView {
     this.roomIn = room;
     dispose(this.room);
     this.room.clear();
-    this.shelves = room.fixtures.length ? SHELVES.map((_, shelf) => new ShelfView(shelf)) : [];
-    if (this.shelves.length) {
-      const register = sign('Register', '#4b6a74', 1.7, 0.4);
-      register.position.set(REGISTER.x, 1.95, room.halfZ - 0.02);
-      register.rotation.y = Math.PI;
-      this.room.add(...this.shelves.map((s) => s.group), furniture(room), register);
+    this.racks = room.fixtures.length ? new Racks(this.renderer) : null;
+    if (this.racks) {
+      const atlas = new Atlas();
+      rackSigns(atlas);
+      decorate(atlas, room);
+      this.room.add(furniture(room), atlas.build(), this.racks.group);
     }
     const { halfX, halfZ, wallHeight } = room;
-    const tiles = paint(128, 128, (g) => {
+    const tiles = paint(512, 512, (g) => {
       g.fillStyle = '#f3e3cd';
-      g.fillRect(0, 0, 128, 128);
+      g.fillRect(0, 0, 512, 512);
       g.fillStyle = '#e3cdb4';
-      g.fillRect(0, 0, 64, 64);
-      g.fillRect(64, 64, 64, 64);
+      g.fillRect(0, 0, 256, 256);
+      g.fillRect(256, 256, 256, 256);
+      g.strokeStyle = '#d6bda3';
+      g.lineWidth = 3;
+      for (const at of [0, 256, 512]) {
+        g.strokeRect(at, -4, 0.01, 520);
+        g.strokeRect(-4, at, 520, 0.01);
+      }
     });
     tiles.wrapS = tiles.wrapT = RepeatWrapping;
     tiles.repeat.set(halfX, halfZ);
@@ -173,9 +184,26 @@ export class StoreView {
     floor.rotation.x = -Math.PI / 2;
     this.room.add(floor);
 
+    if (this.racks) {
+      const panels = paint(256, 256, (g) => {
+        g.fillStyle = '#fbeedd';
+        g.fillRect(0, 0, 256, 256);
+        g.strokeStyle = '#e2cfb8';
+        g.lineWidth = 9;
+        g.strokeRect(0, 0, 256, 256);
+      });
+      panels.wrapS = panels.wrapT = RepeatWrapping;
+      panels.repeat.set(halfX * 2, halfZ * 2);
+      const ceiling = new Mesh(new PlaneGeometry(halfX * 2, halfZ * 2, 8, 8), new MeshBasicMaterial({ map: panels }));
+      ceiling.rotation.x = Math.PI / 2;
+      ceiling.position.y = wallHeight;
+      this.room.add(ceiling);
+    }
+
     // The light is painted on: darker towards the floor, awning stripes along the top.
     const wall = (length: number, x: number, z: number, turn: number, tint: string) => {
-      const texture = paint(64, 256, (g) => {
+      const texture = paint(256, 1024, (g) => {
+        g.scale(4, 4);
         const shade = g.createLinearGradient(0, 0, 0, 256);
         shade.addColorStop(0, tint);
         shade.addColorStop(1, '#a9cbbd');
@@ -206,13 +234,14 @@ export class StoreView {
     this.endReveal();
     const mesh = this.again(variety, this.glow);
     if (!mesh) return;
+    this.glow.uniforms.top.value = this.racks ? 0.6 : 1e3;
     mesh.frustumCulled = false;
     mesh.renderOrder = 10;
     this.scene.add(mesh);
     this.revealed = { mesh, until };
     this.dim.visible = true;
   }
-  private endReveal() {
+  endReveal() {
     // Not disposed: its matrices belong to the mesh underneath.
     if (this.revealed) this.scene.remove(this.revealed.mesh);
     this.revealed = null;
@@ -258,9 +287,6 @@ export class StoreView {
     this.dockedAt = shelf;
     this.ghosts.group.position.set(x, 0, z);
     this.ghosts.group.rotation.y = yaw;
-  }
-  get docked() {
-    return this.shelves[this.dockedAt];
   }
 
   /** Shows a held item at a place in front of the shelf. */
@@ -376,7 +402,7 @@ export class StoreView {
     }
     const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
     this.lastDraw = now;
-    for (const shelf of this.shelves) shelf.update(dt, now);
+    this.racks?.update(dt, now);
     this.outline.uniforms.time.value = now / 1000;
     this.outline.uniforms.player.value.set(player.x, 0, player.z);
     this.ghosts.update(dt);

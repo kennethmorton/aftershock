@@ -169,8 +169,15 @@ function sphere(g: Brush, index: number) {
   g.fillRect(0, 26, 64, 12);
 }
 
+/** Wrappers are designed at one size and painted at this many times it. */
+const DETAIL = 2;
+
 /** Hands a variety's wrapper to something that wants a size and a brush. */
-function wrapper<T>(v: number, use: (w: number, h: number, draw: (g: Brush) => void) => T): T {
+function wrapper<T>(v: number, paintAt: (w: number, h: number, draw: (g: Brush) => void) => T): T {
+  const use = (w: number, h: number, draw: (g: Brush) => void) => paintAt(w * DETAIL, h * DETAIL, (g) => {
+    g.scale(DETAIL, DETAIL);
+    draw(g);
+  });
   const { kind, index }: Variety = VARIETIES[v];
   switch (kind.id) {
     case 'bar': return use(256, 98, (g) => bar(g, index, varietyName(v)));
@@ -202,7 +209,7 @@ export function wrapperSheet(kind: Kind): DataArrayTexture {
   texture.magFilter = LinearFilter;
   texture.minFilter = LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -216,7 +223,8 @@ export function drawing(v: number): HTMLCanvasElement {
     if (shape.kind === 'box') return flat;
     // Round things are drawn lying down, with round ends.
     const w = shape.kind === 'capsule' ? 150 : 64;
-    return draw2d(w, 64, (g) => {
+    return draw2d(w * DETAIL, 64 * DETAIL, (g) => {
+      g.scale(DETAIL, DETAIL);
       const edge = new Path2D();
       edge.roundRect(2, 2, w - 4, 60, 30);
       // The paper is the same cream as the buttons, so it needs a line round it.
@@ -228,7 +236,7 @@ export function drawing(v: number): HTMLCanvasElement {
         g.translate(w, 0);
         g.rotate(Math.PI / 2);
         g.drawImage(flat, 0, 0, 64, w);
-      } else g.drawImage(flat, 0, 0);
+      } else g.drawImage(flat, 0, 0, 64, 64);
     });
   })());
 }

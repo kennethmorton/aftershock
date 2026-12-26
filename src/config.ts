@@ -13,6 +13,8 @@ export interface Fixture {
   halfX: number;
   halfZ: number;
   height: number;
+  /** What to draw there. Racks draw themselves. */
+  look?: 'register' | 'wall' | 'counter' | 'gumballs' | 'bear' | 'barrel' | 'lollipop' | 'filler';
 }
 /** In metres. Floor at y = 0, centred on the origin. */
 export interface Room {
@@ -35,7 +37,7 @@ export const ROOM: Room = {
 /** Every shelf is the same furniture, two boards high, and as wide as it has columns. */
 export const SHELF = {
   slotWidth: 0.31,
-  depth: 0.42,
+  depth: 0.3,
   height: 2.05,
   /** Heights of the two boards. */
   boards: [1.14, 0.68],
@@ -47,15 +49,18 @@ export const SHELF = {
   dockSeconds: 0.4,
 };
 
-/** How each kind stacks in a slot. A row is `across` times `high`, and a full slot is all of a variety. */
-export const STACK: Record<string, { across: number; high: number; deep: number }> = {
-  bar: { across: 2, high: 5, deep: 4 },
-  gum: { across: 3, high: 4, deep: 3 },
-  gummies: { across: 2, high: 3, deep: 5 },
-  taffy: { across: 3, high: 6, deep: 2 },
-  fudge: { across: 4, high: 3, deep: 3 },
-  mint: { across: 3, high: 4, deep: 3 },
-  chocolate: { across: 2, high: 3, deep: 4 },
+/**
+ * How each kind stacks in a slot, and how many slots each variety of it fills. A slot is one good-looking
+ * face of candy, so it fills up quickly, and there are a lot of them.
+ */
+export const STACK: Record<string, { across: number; high: number; deep: number; slots: number }> = {
+  bar: { across: 2, high: 5, deep: 1, slots: 4 },
+  gum: { across: 3, high: 4, deep: 1, slots: 4 },
+  gummies: { across: 2, high: 3, deep: 1, slots: 5 },
+  taffy: { across: 3, high: 5, deep: 1, slots: 3 },
+  fudge: { across: 4, high: 3, deep: 1, slots: 3 },
+  mint: { across: 3, high: 4, deep: 1, slots: 3 },
+  chocolate: { across: 2, high: 3, deep: 1, slots: 5 },
 };
 
 export interface Shelf {
@@ -65,33 +70,43 @@ export interface Shelf {
   x: number;
   z: number;
   yaw: number;
-  /** Slots on each of its two boards. A kind's slots, over all its shelves, must match its varieties. */
+  /** Slots on each of its two boards. A kind's slots, over all its shelves, must be exactly what STACK says it needs. */
   columns: number;
 }
 const [SOUTH, EAST, NORTH, WEST] = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+/** Racks side by side in a line, given its middle and the way it faces. From left to right, seen from the front. */
+const line = (x: number, z: number, yaw: number, ...racks: [kind: string, columns: number][]): Shelf[] => {
+  const widths = racks.map(([, columns]) => columns * SHELF.slotWidth + 0.1);
+  let at = -widths.reduce((a, b) => a + b, 0) / 2;
+  return racks.map(([kind, columns], i) => {
+    const along = at + widths[i] / 2;
+    at += widths[i];
+    return { kind, columns, yaw, x: x + along * Math.cos(yaw), z: z - along * Math.sin(yaw) };
+  });
+};
+/** Two lines back to back, `yaw` being the way the first one faces. */
+const island = (x: number, z: number, yaw: number, front: [string, number][], back: [string, number][]) => [
+  ...line(x + Math.sin(yaw) * SHELF.depth, z + Math.cos(yaw) * SHELF.depth, yaw, ...front),
+  ...line(x - Math.sin(yaw) * SHELF.depth, z - Math.cos(yaw) * SHELF.depth, yaw + Math.PI, ...back),
+];
 export const SHELVES: Shelf[] = [
-  // The long island: three down each side and one on each end.
-  { kind: 'bar', x: -2.18, z: 0.3, yaw: EAST, columns: 3 },
-  { kind: 'fudge', x: -2.18, z: -0.6, yaw: EAST, columns: 2 },
-  { kind: 'gum', x: -2.18, z: -1.5, yaw: EAST, columns: 3 },
-  { kind: 'taffy', x: -3.02, z: 0.3, yaw: WEST, columns: 3 },
-  { kind: 'mint', x: -3.02, z: -0.6, yaw: WEST, columns: 2 },
-  { kind: 'bar', x: -3.02, z: -1.5, yaw: WEST, columns: 3 },
-  { kind: 'chocolate', x: -2.6, z: 1.26, yaw: SOUTH, columns: 2 },
-  { kind: 'gummies', x: -2.6, z: -2.46, yaw: NORTH, columns: 2 },
-  // The short island, crossways.
-  { kind: 'gum', x: 2.4, z: -0.98, yaw: SOUTH, columns: 2 },
-  { kind: 'taffy', x: 3.2, z: -0.98, yaw: SOUTH, columns: 2 },
-  { kind: 'gummies', x: 4, z: -0.98, yaw: SOUTH, columns: 2 },
-  { kind: 'fudge', x: 3.2, z: -1.82, yaw: NORTH, columns: 3 },
-  // Against the walls, in the nooks and corners.
-  { kind: 'mint', x: -9.58, z: -1.8, yaw: EAST, columns: 3 },
-  { kind: 'taffy', x: -8.3, z: -7.58, yaw: SOUTH, columns: 2 },
-  { kind: 'chocolate', x: 8.7, z: -7.58, yaw: SOUTH, columns: 2 },
-  { kind: 'bar', x: -9.58, z: 6.7, yaw: EAST, columns: 2 },
+  // Along the walls, from the north-west corner round.
+  ...line(-6.3, -7.7, SOUTH, ['taffy', 3], ['taffy', 3], ['chocolate', 3], ['chocolate', 3]),
+  ...line(3.4, -7.7, SOUTH, ['gummies', 3], ['gummies', 3], ['gummies', 3]),
+  ...line(-9.7, -3.4, EAST, ['gum', 3], ['gum', 3], ['gum', 3], ['mint', 3]),
+  ...line(-9.7, 4.6, EAST, ['mint', 3], ['mint', 3], ['fudge', 3]),
+  ...line(-5.2, 7.7, NORTH, ['bar', 3], ['fudge', 3]),
+  ...line(9.7, -4.4, WEST, ['chocolate', 3], ['chocolate', 3], ['gum', 4]),
+  // The aisles.
+  ...island(-7.4, -3.4, EAST, [['gummies', 3], ['gummies', 3], ['gummies', 3], ['gummies', 3]], [['bar', 3], ['bar', 3], ['bar', 3], ['bar', 3]]),
+  ...island(-4.7, -3.4, EAST, [['gum', 3], ['gum', 3], ['bar', 3], ['bar', 3]], [['fudge', 3], ['taffy', 3], ['taffy', 3], ['taffy', 3]]),
+  ...island(-5, 2.7, SOUTH, [['mint', 3], ['chocolate', 3], ['chocolate', 3]], [['taffy', 3], ['gum', 3], ['gum', 3]]),
+  ...island(2.6, -4.6, SOUTH, [['bar', 3], ['mint', 3]], [['gum', 3], ['gummies', 3]]),
+  ...island(6.4, -3.6, EAST, [['gummies', 3], ['taffy', 3]], [['bar', 3], ['bar', 2]]),
   // The stockroom.
-  { kind: 'gummies', x: 9.58, z: 3, yaw: WEST, columns: 2 },
-  { kind: 'gum', x: 8.2, z: 7.58, yaw: NORTH, columns: 2 },
+  ...line(9.7, 4.6, WEST, ['fudge', 3], ['fudge', 3]),
+  ...line(8.2, 7.7, NORTH, ['bar', 3], ['gummies', 3]),
+  ...line(6.37, 6, EAST, ['chocolate', 2]),
 ];
 
 export const REGISTER = { x: 0, z: 7.68, halfX: 0.9, halfZ: 0.32, height: 1, /** How near counts as being at it. */ near: 1.3 };
@@ -108,35 +123,41 @@ export const STORE: Room = {
         halfX: side ? SHELF.depth / 2 : half, halfZ: side ? half : SHELF.depth / 2, height: SHELF.height,
       };
     }),
-    { x: REGISTER.x, z: REGISTER.z, halfX: REGISTER.halfX, halfZ: REGISTER.halfZ, height: REGISTER.height },
-    // Walls: the north-west nook, the north-east cranny, the back corridor, and one that is just in the way.
-    { x: -6, z: -6.6, halfX: 0.07, halfZ: 1.4, height: WALL },
-    { x: 7.2, z: -6.7, halfX: 0.07, halfZ: 1.3, height: WALL },
-    { x: 1.6, z: -4.4, halfX: 2.4, halfZ: 0.07, height: WALL },
-    { x: 6, z: -3, halfX: 0.07, halfZ: 1.1, height: WALL },
-    // The stockroom and its doorway.
-    { x: 8, z: 1.2, halfX: 2.07, halfZ: 0.07, height: WALL },
-    { x: 6, z: 2, halfX: 0.07, halfZ: 0.87, height: WALL },
-    { x: 6, z: 6.15, halfX: 0.07, halfZ: 1.85, height: WALL },
-    // The south-west corner, which you get into from the far side.
-    { x: -6.2, z: 6.5, halfX: 0.07, halfZ: 1.5, height: WALL },
-    { x: -7.2, z: 5, halfX: 1.07, halfZ: 0.07, height: WALL },
+    { x: REGISTER.x, z: REGISTER.z, halfX: REGISTER.halfX, halfZ: REGISTER.halfZ, height: REGISTER.height, look: 'register' },
+    // Walls: one down the back, a cranny in the north-east, and the stockroom with its doorway.
+    { x: -1.4, z: -6.5, halfX: 0.07, halfZ: 1.5, height: WALL, look: 'wall' },
+    { x: 7.3, z: -7.2, halfX: 0.07, halfZ: 0.8, height: WALL, look: 'wall' },
+    { x: 8, z: 1.2, halfX: 2.07, halfZ: 0.07, height: WALL, look: 'wall' },
+    { x: 6, z: 2, halfX: 0.07, halfZ: 0.87, height: WALL, look: 'wall' },
+    { x: 6, z: 6.15, halfX: 0.07, halfZ: 1.85, height: WALL, look: 'wall' },
     // Counters, low enough to see over.
-    { x: -6.6, z: -1.4, halfX: 0.3, halfZ: 1, height: 0.9 },
-    { x: -5, z: 3.5, halfX: 1.1, halfZ: 0.3, height: 0.9 },
-    { x: 2.8, z: 2.4, halfX: 0.3, halfZ: 0.9, height: 0.9 },
-    { x: 0.8, z: -6.2, halfX: 1.3, halfZ: 0.3, height: 0.9 },
-    { x: 8.2, z: -2, halfX: 0.3, halfZ: 1, height: 0.9 },
+    { x: -1.3, z: 2.7, halfX: 0.3, halfZ: 1, height: 0.9, look: 'counter' },
+    { x: 3, z: 1.6, halfX: 1.1, halfZ: 0.3, height: 0.9, look: 'counter' },
+    { x: 3.4, z: 5.2, halfX: 0.3, halfZ: 0.9, height: 0.9, look: 'counter' },
+    // One side of the fifth aisle is a bit shorter than the other.
+    { x: 6.25, z: -4.5525, halfX: 0.15, halfZ: 0.0775, height: SHELF.height, look: 'filler' },
+    { x: 6.25, z: -2.6475, halfX: 0.15, halfZ: 0.0775, height: SHELF.height, look: 'filler' },
+    // Things to look at.
+    { x: 0, z: -1.4, halfX: 0.6, halfZ: 0.5, height: 2.3, look: 'bear' },
+    { x: -2.6, z: 7.5, halfX: 0.22, halfZ: 0.22, height: 1.35, look: 'gumballs' },
+    { x: -2, z: 7.5, halfX: 0.22, halfZ: 0.22, height: 1.35, look: 'gumballs' },
+    { x: 2, z: 7.5, halfX: 0.22, halfZ: 0.22, height: 1.35, look: 'gumballs' },
+    { x: 9.5, z: -0.6, halfX: 0.32, halfZ: 0.32, height: 0.85, look: 'barrel' },
+    { x: 9.5, z: 0.2, halfX: 0.32, halfZ: 0.32, height: 0.85, look: 'barrel' },
+    { x: 0.95, z: -7.55, halfX: 0.32, halfZ: 0.32, height: 0.85, look: 'barrel' },
+    { x: -9.5, z: 1.95, halfX: 0.25, halfZ: 0.25, height: 2.2, look: 'lollipop' },
+    { x: -2.4, z: -7.5, halfX: 0.25, halfZ: 0.25, height: 2.2, look: 'lollipop' },
+    { x: 5.68, z: 0.88, halfX: 0.25, halfZ: 0.25, height: 2.2, look: 'lollipop' },
   ],
 };
 /** How the store's stock lies after the earthquake. What is not in a heap is strewn about. */
-export const WRECK = { heaps: 26, perHeap: 72, spacing: 1.7 };
+export const WRECK = { heaps: 30, perHeap: 72, spacing: 1.5 };
 
 export const MONEY = {
-  /** For every piece in its slot, then on top of that for the first in a slot, a row, a slot and a shelf. */
-  piece: 1, claim: 5, row: 3, slot: 15, shelf: 60,
+  /** For every piece in its slot, then on top of that for the first in a slot, a full slot and a full rack. */
+  piece: 1, claim: 3, slot: 6, shelf: 25,
 };
-export type Upgrade = 'speed' | 'reach' | 'capacity' | 'magnet' | 'radar' | 'tidy' | 'compass';
+export type Upgrade = 'speed' | 'reach' | 'capacity' | 'magnet' | 'radar' | 'reveal' | 'summon' | 'tidy' | 'compass';
 export interface Track {
   name: string;
   what: string;
@@ -167,6 +188,14 @@ export const UPGRADES: Record<Upgrade, Track> = {
     name: 'Candy nose', what: 'Outlines more of the last thing you picked up', unit: 'm',
     values: [0, 3, 6, 10, 16], prices: [60, 130, 220, 350],
   },
+  reveal: {
+    name: 'X-ray candy', what: 'Shows every one of a brand, through anything', unit: 'seconds',
+    values: [0, 4, 7, 12], prices: [80, 200, 380],
+  },
+  summon: {
+    name: 'Come here', what: 'More of a brand fly into the basket', unit: 'at a time',
+    values: [0, 3, 6, 12, 20], prices: [120, 240, 400, 600],
+  },
   tidy: {
     name: 'Tidy basket', what: 'Keeps the basket in order', unit: ['a jumble', 'stacks matching pieces', 'shows only what fits the shelf'],
     values: [0, 1, 2], prices: [100, 400],
@@ -180,7 +209,7 @@ export const UPGRADES: Record<Upgrade, Track> = {
 /** What a goal counts. See `tally` in game.ts. A kind's id counts pieces of that kind on the shelves. */
 export type Stat =
   | 'grabbed' | 'placed' | 'claimed' | 'full' | 'opened' | 'shelves' | 'haul' | 'streak' | 'walked' | 'wrong'
-  | 'tipped' | 'pulled' | 'bought' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate';
+  | 'revealed' | 'summoned' | 'tipped' | 'pulled' | 'bought' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate';
 /**
  * In the order they are suggested. The first one not done yet is on screen. New ones go at the end of the
  * list, because saves know them by number.
@@ -190,60 +219,67 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Find something its slot', 'claimed', 1, 5],
   ['Put 5 pieces away', 'placed', 5, 5],
   ['Spend some money', 'bought', 1, 5],
-  ['Put 10 pieces away', 'placed', 10, 5],
-  ['Claim 3 slots', 'claimed', 3, 10],
+  ['Fill a slot', 'full', 1, 10],
+  ['Start 5 slots', 'claimed', 5, 5],
   ['Place 10 bars', 'bar', 10, 5],
   ['Place 5 in one go', 'haul', 5, 10],
-  ['Start on 2 racks', 'opened', 2, 10],
+  ['Start on 3 racks', 'opened', 3, 10],
   ['Put 25 pieces away', 'placed', 25, 10],
   ['10 right in a row', 'streak', 10, 10],
   ['Place 10 packs of gum', 'gum', 10, 10],
   ['Buy 3 upgrades', 'bought', 3, 10],
-  ['Claim 10 slots', 'claimed', 10, 20],
+  ['Start 15 slots', 'claimed', 15, 15],
   ['Place 10 bags of gummies', 'gummies', 10, 10],
   ['Put 50 pieces away', 'placed', 50, 15],
-  ['Start on 4 racks', 'opened', 4, 20],
+  ['Fill 5 slots', 'full', 5, 20],
   ['Place 10 taffies', 'taffy', 10, 10],
+  ['Start on 8 racks', 'opened', 8, 20],
   ['Walk 500 metres', 'walked', 500, 10],
   ['Place 10 fudges', 'fudge', 10, 10],
+  ['Finish a rack', 'shelves', 1, 40],
   ['25 right in a row', 'streak', 25, 25],
   ['Place 10 tins of mints', 'mint', 10, 10],
   ['Place 10 in one go', 'haul', 10, 20],
   ['Place 10 boxes of chocolates', 'chocolate', 10, 10],
   ['Put 100 pieces away', 'placed', 100, 25],
   ['Buy 6 upgrades', 'bought', 6, 20],
-  ['Fill a slot', 'full', 1, 20],
-  ['Start on 9 racks', 'opened', 9, 35],
-  ['Claim 25 slots', 'claimed', 25, 40],
+  ['X-ray the place', 'revealed', 1, 10],
+  ['Call something over', 'summoned', 1, 10],
+  ['Start on 20 racks', 'opened', 20, 35],
+  ['Start 50 slots', 'claimed', 50, 40],
   ['Place 50 bars', 'bar', 50, 20],
   ['Place 50 packs of gum', 'gum', 50, 20],
+  ['Fill 15 slots', 'full', 15, 40],
   ['Place 50 bags of gummies', 'gummies', 50, 20],
   ['Pull in 50 with the magnet', 'pulled', 50, 20],
   ['Place 50 taffies', 'taffy', 50, 20],
+  ['Finish 3 racks', 'shelves', 3, 60],
   ['Place 50 fudges', 'fudge', 50, 20],
   ['Place 50 tins of mints', 'mint', 50, 20],
   ['Place 50 boxes of chocolates', 'chocolate', 50, 20],
   ['Put 250 pieces away', 'placed', 250, 50],
   ['50 right in a row', 'streak', 50, 50],
   ['Place 20 in one go', 'haul', 20, 40],
+  ['Call over 50 pieces', 'summoned', 50, 25],
   ['Walk 2 kilometres', 'walked', 2000, 25],
   ['Buy 12 upgrades', 'bought', 12, 40],
-  ['Claim 50 slots', 'claimed', 50, 75],
-  ['Fill 10 slots', 'full', 10, 50],
-  ['Finish a rack', 'shelves', 1, 75],
+  ['Start 120 slots', 'claimed', 120, 75],
+  ['Fill 50 slots', 'full', 50, 60],
+  ['Finish 10 racks', 'shelves', 10, 100],
   ['Put 500 pieces away', 'placed', 500, 75],
-  ['Start on every rack', 'opened', 18, 75],
+  ['Start on every rack', 'opened', 54, 75],
   ['100 right in a row', 'streak', 100, 100],
-  ['Buy 20 upgrades', 'bought', 20, 75],
-  ['Claim every slot', 'claimed', 84, 150],
+  ['Buy 24 upgrades', 'bought', 24, 75],
+  ['Fill 100 slots', 'full', 100, 100],
   ['Put 1,000 pieces away', 'placed', 1000, 125],
   ['Place 40 in one go', 'haul', 40, 75],
-  ['Fill 40 slots', 'full', 40, 100],
+  ['Finish 25 racks', 'shelves', 25, 150],
+  ['Start every slot', 'claimed', 322, 150],
   ['Walk 5 kilometres', 'walked', 5000, 50],
-  ['Finish 7 racks', 'shelves', 7, 150],
+  ['Fill 200 slots', 'full', 200, 150],
   ['Put 2,000 pieces away', 'placed', 2000, 200],
-  ['Buy everything', 'bought', 33, 100],
-  ['Put the whole store back', 'shelves', 18, 500],
+  ['Buy everything', 'bought', 40, 100],
+  ['Put the whole store back', 'shelves', 54, 500],
   // Nobody should be told to aim for these. They stay off the screen until they happen.
   ['Wrong, ten times', 'wrong', 10, 2],
   ['Wrong, fifty times', 'wrong', 50, 5],
@@ -350,10 +386,11 @@ export const POWERS = {
 
 export const VIEW = {
   fov: 70,
-  /** Render resolution cap, in device pixels per CSS pixel. */
-  maxPixelRatio: 1.5,
-  minPixelRatio: 0.7,
-  /** Drops resolution when the frame rate is below this for a couple of seconds. */
+  /** Pixels drawn per CSS pixel: as many as the screen has, within these, and within a total. See sharpness.ts. */
+  maxPixelRatio: 3,
+  minPixelRatio: 1,
+  maxPixels: 4_800_000,
+  /** Tries drawing fewer when the frame rate is below this for a couple of seconds. */
   dropBelowFps: 50,
   /** How far behind the newest physics step the picture runs, in steps. Hides worker jitter. */
   delaySteps: 1.5,

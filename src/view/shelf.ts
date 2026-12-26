@@ -1,12 +1,15 @@
 // Draws the furniture, a shelf's labels and lights, and the piece on the end of the player's finger.
 import {
-  BoxGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial,
-  PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type CanvasTexture, type Material,
+  CylinderGeometry, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial,
+  PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type CanvasTexture, type Material, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SHELF, SHELVES, type Room } from '../config.ts';
-import { KINDS, stockOf, varietyName, type Kind } from '../sim/items.ts';
-import { SLOTS, slotsOf, widthOf } from '../sim/shelf.ts';
+import { KINDS, slotful, varietyName } from '../sim/items.ts';
+import { SLOTS, kindAt, slotsOf, widthOf } from '../sim/shelf.ts';
+import type { Atlas, Picture } from './atlas.ts';
+import { slabs, type Slab } from './solids.ts';
+import { props } from './decor.ts';
 import { emblem } from './emblem.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
@@ -19,56 +22,36 @@ const PALE = '#ead5bf';
 const LINING = '#fff1d6';
 const MINT = '#bfdfd2';
 
-type Slab = [w: number, h: number, d: number, x: number, y: number, z: number, colour: string];
-/** Any number of plain boxes as one shape, so they cost one draw call between them. */
-function slabs(list: Slab[]): BufferGeometry {
-  const parts = list.map(([w, h, d, x, y, z, colour]) => {
-    const box = new BoxGeometry(w, h, d).translate(x, y, z);
-    const { r, g, b } = new Color(colour);
-    box.setAttribute('color', new Float32BufferAttribute(Array.from({ length: box.attributes.position.count }, () => [r, g, b]).flat(), 3));
-    return box;
-  });
-  return mergeGeometries(parts);
-}
-
-/** A painted board with a word on it. */
-export function sign(text: string, colour: string, width: number, height: number): Mesh {
-  const h = 128;
-  const w = Math.round((h * width) / height);
-  return new Mesh(new PlaneGeometry(width, height), new MeshBasicMaterial({
-    map: paint(w, h, (g) => {
-      g.fillStyle = colour;
-      g.fillRect(0, 0, w, h);
-      g.fillStyle = CREAM;
-      g.font = "700 104px 'Barlow Condensed', sans-serif";
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(text.toUpperCase(), w / 2, 70, w - 24);
-    }),
-  }));
-}
-
-/** The board over a rack: a picture of what goes there, and the word for it. */
-function rackSign(kind: Kind, width: number): Mesh {
+/** The boards over the racks: a picture of what goes there, and the word for it. */
+export function rackSigns(atlas: Atlas) {
   const height = 0.46;
   const h = 256;
-  const w = Math.round((h * width) / height);
-  return new Mesh(new PlaneGeometry(width, height), new MeshBasicMaterial({
-    map: paint(w, h, (g) => {
-      g.fillStyle = kind.colour;
-      g.fillRect(0, 0, w, h);
-      emblem(g, kind.id, w / 2, 88, 74, CREAM, kind.colour);
-      g.fillStyle = CREAM;
-      g.font = "700 76px 'Barlow Condensed', sans-serif";
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(kind.name.toUpperCase(), w / 2, 212, w - 24);
-    }),
-  }));
+  const made = new Map<string, Picture>();
+  for (const s of SHELVES) {
+    const width = widthOf(s);
+    const kind = KINDS.find((k) => k.id === s.kind)!;
+    const name = `${s.kind} ${s.columns}`;
+    if (!made.has(name)) {
+      const w = Math.round((h * width) / height);
+      made.set(name, atlas.picture(w, h, (g) => {
+        g.fillStyle = kind.colour;
+        g.fillRect(0, 0, w, h);
+        emblem(g, kind.id, w / 2, 88, 74, CREAM, kind.colour);
+        g.fillStyle = CREAM;
+        g.font = "700 76px 'Barlow Condensed', sans-serif";
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(kind.name.toUpperCase(), w / 2, 212, w - 24);
+      }));
+    }
+    const [x, z] = [s.x + Math.sin(s.yaw) * 0.004, s.z + Math.cos(s.yaw) * 0.004];
+    atlas.hang(made.get(name)!, x, (SHELF.height + SHELF.boards[0] + 0.36) / 2, z, s.yaw, width);
+  }
 }
 
 /** Everything that stands on the floor: the shelves, the register, the inside walls and the counters. */
-export function furniture({ fixtures, wallHeight }: Room): Mesh {
+export function furniture(room: Room): Mesh {
+  const { fixtures, wallHeight } = room;
   const all: BufferGeometry[] = SHELVES.map((s) => {
     const { depth, height, boards: [top, bottom] } = SHELF;
     const width = widthOf(s);
@@ -89,122 +72,166 @@ export function furniture({ fixtures, wallHeight }: Room): Mesh {
     }
     return slabs(list).rotateY(s.yaw).translate(s.x, 0, s.z);
   });
-  all.push(slabs(fixtures.slice(SHELVES.length).flatMap((f, i): Slab[] => {
+  all.push(slabs(fixtures.slice(SHELVES.length).flatMap((f): Slab[] => {
     const box = (grow: number, bottom: number, top: number, colour: string): Slab =>
       [(f.halfX + grow) * 2, top - bottom, (f.halfZ + grow) * 2, f.x, (top + bottom) / 2, f.z, colour];
-    if (f.height === wallHeight) return [box(0, 0, wallHeight, MINT), box(0.015, 0, 0.18, '#7d4a3c'), box(0.015, wallHeight - 0.45, wallHeight, '#d8485f')];
-    if (i) return [box(0, 0, f.height - 0.05, PALE), box(0.03, f.height - 0.05, f.height, WOOD)];
-    return [
-      box(0, 0, f.height - 0.05, '#c22f4b'), box(0.03, f.height - 0.05, f.height, CREAM),
-      [0.42, 0.2, 0.34, f.x + 0.35, f.height + 0.1, f.z, '#4b6a74'],
-      [0.36, 0.16, 0.05, f.x + 0.35, f.height + 0.28, f.z + 0.08, '#35505a'],
-    ];
-  })));
+    switch (f.look) {
+      case 'wall': return [box(0, 0, wallHeight, MINT), box(0.015, 0, 0.18, '#7d4a3c'), box(0.015, wallHeight - 0.45, wallHeight, '#d8485f')];
+      case 'counter': return [box(0, 0, f.height - 0.05, PALE), box(0.004, 0.12, 0.2, '#d8485f'), box(0.03, f.height - 0.05, f.height, WOOD)];
+      case 'filler': return [box(0, 0, f.height, WOOD)];
+      case 'register': return [
+        box(0, 0, f.height - 0.05, '#c22f4b'), box(0.03, f.height - 0.05, f.height, CREAM),
+        [0.42, 0.2, 0.34, f.x + 0.35, f.height + 0.1, f.z, '#4b6a74'],
+        [0.36, 0.16, 0.05, f.x + 0.35, f.height + 0.28, f.z + 0.08, '#35505a'],
+      ];
+      default: return [];
+    }
+  })), ...props(room));
   return new Mesh(mergeGeometries(all), new MeshLambertMaterial({ vertexColors: true }));
 }
 
-/** Pixels of a label. All of a shelf's labels share one picture. */
-const LABEL = { w: 256, h: 80 };
+/** A slot's label, in pixels. There are so many of them that they are small, except at the rack being sorted on to. */
+const LABEL = { w: 192, h: 60, across: 10 };
+const CLOSE = 3;
+const PLATE = { w: SHELF.slotWidth - 0.02, h: 0.09 };
 
-/** The parts of a shelf that change. The rack says what kind it takes. The slots start blank, and the first piece in one names it. */
-export class ShelfView {
-  /** In the shelf's own directions: x along it, z out of its front. */
+/** Paints a label, 256 by 80. One that nobody has claimed only shows what kind of thing the rack takes. */
+function label(g: CanvasRenderingContext2D, slot: number, variety: number, count: number) {
+  const [w, h] = [256, 80];
+  const kind = kindAt(slot);
+  const most = slotful(kind);
+  const full = count >= most;
+  g.fillStyle = full ? '#17685f' : variety < 0 ? '#e6d6c2' : CREAM;
+  g.fillRect(0, 0, w, h);
+  if (variety < 0) return emblem(g, kind, w / 2, h / 2, 30, '#c3a98f', '#e6d6c2');
+  const image = drawing(variety);
+  const scale = Math.min(66 / image.width, 48 / image.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(image, 41 - (image.width * scale) / 2, 33 - (image.height * scale) / 2, image.width * scale, image.height * scale);
+  g.fillStyle = full ? CREAM : INK;
+  g.textBaseline = 'middle';
+  g.textAlign = 'left';
+  g.font = "700 40px 'Barlow Condensed', sans-serif";
+  g.fillText(varietyName(variety), 82, 34, 122);
+  g.font = "500 32px 'Barlow Condensed', sans-serif";
+  g.textAlign = 'right';
+  g.fillText(full ? 'Full' : String(count), 248, 35, 40);
+  g.globalAlpha = 0.25;
+  g.fillRect(10, 65, 236, 7);
+  g.globalAlpha = 1;
+  g.fillRect(10, 65, (236 * count) / most, 7);
+}
+
+/** The parts of the racks that change: the labels, and the lights in the slots. Slots start blank, and the first piece in one names it. */
+export class Racks {
   readonly group = new Group();
-  private labels: CanvasTexture;
+  private said = SLOTS.map(() => ({ variety: -1, count: 0 }));
+  /** All the labels in the store on one texture. Only the part with a changed one on it is sent again. */
+  private all: CanvasTexture;
+  private patch = paint(LABEL.w, LABEL.h, () => {});
+  /** The labels of the rack that the player is at, painted properly. */
+  private close: { shelf: number; mesh: Mesh<BufferGeometry, MeshBasicMaterial>; labels: CanvasTexture } | null = null;
   private lights = new Map<number, Mesh<PlaneGeometry, MeshBasicMaterial>>();
-  private kind: Kind;
   private hovered = -1;
   /** Slots glowing because the piece in hand goes there. */
   private wanted: number[] = [];
-  private slots: number[];
-  private columns: number;
+  private renderer: WebGLRenderer;
 
-  constructor(shelf: number) {
-    const s = SHELVES[shelf];
-    this.kind = KINDS.find((k) => k.id === s.kind)!;
-    this.slots = slotsOf(shelf);
-    this.columns = s.columns;
-    this.group.position.set(s.x, 0, s.z);
-    this.group.rotation.y = s.yaw;
-    const title = rackSign(this.kind, widthOf(s));
-    title.position.set(0, (SHELF.height + SHELF.boards[0] + 0.36) / 2, 0.004);
-    this.group.add(title);
+  constructor(renderer: WebGLRenderer) {
+    this.renderer = renderer;
+    const { w, h, across } = LABEL;
+    const rows = Math.ceil(SLOTS.length / across);
+    this.all = paint(w * across, h * rows, (g) => SLOTS.forEach((_, slot) => this.paint(g, slot, (slot % across) * w, Math.floor(slot / across) * h, w / 256)));
+    this.group.add(new Mesh(
+      mergeGeometries(SLOTS.map((_, slot) => plate(slot, slot % across, across, Math.floor(slot / across), rows, 0.004))),
+      new MeshBasicMaterial({ map: this.all }),
+    ));
+  }
 
-    this.labels = paint(LABEL.w * s.columns, LABEL.h * 2, () => {});
-    const plates = this.slots.map((slot, i) => {
-      const { x, board } = SLOTS[slot];
-      const plate = new PlaneGeometry(SHELF.slotWidth - 0.02, 0.09).translate(x, board - 0.05, 0.004);
-      const uv = plate.attributes.uv;
-      for (let k = 0; k < uv.count; k++) {
-        uv.setXY(k, ((i % s.columns) + uv.getX(k)) / s.columns, (uv.getY(k) + (i < s.columns ? 1 : 0)) / 2);
-      }
-      return plate;
-    });
-    this.group.add(new Mesh(mergeGeometries(plates), new MeshBasicMaterial({ map: this.labels })));
-    for (const slot of this.slots) {
-      const { x, board } = SLOTS[slot];
-      const light = new Mesh(
-        new PlaneGeometry(SHELF.slotWidth - 0.01, 0.35),
-        new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-      );
-      light.position.set(x, board + 0.175, 0.006);
-      light.visible = false;
+  private paint(g: CanvasRenderingContext2D, slot: number, x: number, y: number, scale: number) {
+    g.save();
+    g.translate(x, y);
+    g.scale(scale, scale);
+    g.beginPath();
+    g.rect(0, 0, 256, 80);
+    g.clip();
+    label(g, slot, this.said[slot].variety, this.said[slot].count);
+    g.restore();
+  }
+
+  /** Writes a slot's label. */
+  label(slot: number, variety: number, count: number) {
+    const said = this.said[slot];
+    if (said.variety === variety && said.count === count) return;
+    this.said[slot] = { variety, count };
+    const { w, h, across } = LABEL;
+    const [x, y] = [(slot % across) * w, Math.floor(slot / across) * h];
+    const canvas = this.all.image as HTMLCanvasElement;
+    this.paint(canvas.getContext('2d')!, slot, x, y, w / 256);
+    if (this.renderer.properties.has(this.all)) {
+      this.paint((this.patch.image as HTMLCanvasElement).getContext('2d')!, slot, 0, 0, w / 256);
+      this.patch.needsUpdate = true;
+      this.renderer.copyTextureToTexture(this.patch, this.all, null, new Vector2(x, canvas.height - y - h));
+    }
+    if (this.close?.shelf === SLOTS[slot].shelf) this.closeUp(slot);
+  }
+
+  /** Swaps in proper labels for the rack that the player is at, or nowhere. */
+  detail(shelf: number | null) {
+    if ((this.close?.shelf ?? null) === shelf) return;
+    if (this.close) {
+      this.group.remove(this.close.mesh);
+      this.close.mesh.geometry.dispose();
+      this.close.mesh.material.dispose();
+      this.close.labels.dispose();
+      this.close = null;
+    }
+    if (shelf === null) return;
+    const slots = slotsOf(shelf);
+    const { columns } = SHELVES[shelf];
+    const labels = paint(256 * CLOSE * columns, 80 * CLOSE * 2, () => {});
+    const mesh = new Mesh(
+      mergeGeometries(slots.map((slot, i) => plate(slot, i % columns, columns, Math.floor(i / columns), 2, 0.006))),
+      new MeshBasicMaterial({ map: labels }),
+    );
+    this.close = { shelf, mesh, labels };
+    slots.forEach((slot) => this.closeUp(slot));
+    this.group.add(mesh);
+  }
+  private closeUp(slot: number) {
+    const { shelf, labels } = this.close!;
+    const { columns } = SHELVES[shelf];
+    const i = slotsOf(shelf).indexOf(slot);
+    this.paint((labels.image as HTMLCanvasElement).getContext('2d')!, slot, (i % columns) * 256 * CLOSE, Math.floor(i / columns) * 80 * CLOSE, CLOSE);
+    labels.needsUpdate = true;
+  }
+
+  private light(slot: number) {
+    let light = this.lights.get(slot);
+    if (!light) {
+      const { shelf, x, board } = SLOTS[slot];
+      const s = SHELVES[shelf];
+      const geometry = new PlaneGeometry(SHELF.slotWidth - 0.01, 0.35).translate(x, board + 0.175, 0.006).rotateY(s.yaw).translate(s.x, 0, s.z);
+      light = new Mesh(geometry, new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
       this.group.add(light);
       this.lights.set(slot, light);
-      this.label(slot, -1, 0);
     }
+    return light.material;
   }
-
-  /** Writes a slot's label. One that nobody has claimed only shows what kind of thing the rack takes. */
-  label(slot: number, variety: number, count: number) {
-    const i = this.slots.indexOf(slot);
-    const g = (this.labels.image as HTMLCanvasElement).getContext('2d')!;
-    const { w, h } = LABEL;
-    g.save();
-    g.translate((i % this.columns) * w, i < this.columns ? 0 : h);
-    g.beginPath();
-    g.rect(0, 0, w, h);
-    g.clip();
-    const stock = variety < 0 ? 1 : stockOf(variety);
-    const full = count >= stock;
-    g.fillStyle = full ? '#17685f' : variety < 0 ? '#e6d6c2' : CREAM;
-    g.fillRect(0, 0, w, h);
-    if (variety < 0) emblem(g, this.kind.id, w / 2, h / 2, 30, '#c3a98f', '#e6d6c2');
-    else {
-      const image = drawing(variety);
-      const scale = Math.min(66 / image.width, 48 / image.height);
-      g.drawImage(image, 41 - (image.width * scale) / 2, 33 - (image.height * scale) / 2, image.width * scale, image.height * scale);
-      g.fillStyle = full ? CREAM : INK;
-      g.textBaseline = 'middle';
-      g.textAlign = 'left';
-      g.font = "700 40px 'Barlow Condensed', sans-serif";
-      g.fillText(varietyName(variety), 82, 34, 122);
-      g.font = "500 32px 'Barlow Condensed', sans-serif";
-      g.textAlign = 'right';
-      g.fillText(full ? 'Full' : String(count), 248, 35, 40);
-      g.globalAlpha = 0.25;
-      g.fillRect(10, 65, 236, 7);
-      g.globalAlpha = 1;
-      g.fillRect(10, 65, (236 * count) / stock, 7);
-    }
-    g.restore();
-    this.labels.needsUpdate = true;
-  }
-
   /** Lights a slot up for a moment. */
   flash(slot: number, colour: string, strength: number) {
-    const material = this.lights.get(slot)?.material;
-    if (!material) return;
+    const material = this.light(slot);
     material.color.set(colour);
     material.opacity = strength;
   }
-
   /** The slot under the player's finger, or -1. */
   hover(slot: number) {
     this.hovered = slot;
+    if (slot >= 0) this.light(slot);
   }
   want(slots: number[]) {
     this.wanted = slots;
+    for (const slot of slots) this.light(slot);
   }
 
   update(dt: number, now: number) {
@@ -219,6 +246,16 @@ export class ShelfView {
       light.visible = m.opacity > 0.01;
     }
   }
+}
+
+/** The shape of a slot's label where it goes in the store, showing one cell of a grid of them. */
+function plate(slot: number, column: number, columns: number, row: number, rows: number, out: number) {
+  const { shelf, x, board } = SLOTS[slot];
+  const s = SHELVES[shelf];
+  const shape = new PlaneGeometry(PLATE.w, PLATE.h).translate(x, board - 0.05, out).rotateY(s.yaw).translate(s.x, 0, s.z);
+  const { uv } = shape.attributes;
+  for (let k = 0; k < uv.count; k++) uv.setXY(k, (column + uv.getX(k)) / columns, 1 - (row + 1 - uv.getY(k)) / rows);
+  return shape;
 }
 
 /** Homing sense: a pillar of light on each shelf that something is for, and an arrow towards the nearest. */

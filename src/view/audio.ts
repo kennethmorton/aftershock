@@ -71,7 +71,6 @@ export const sounds = {
     tone(note(n), note(n), 0.22, 0.13, 'sine', 0.015);
   },
   lift: () => knock(1900, 0.35),
-  row: () => [5, 7, 9].forEach((n, i) => tone(note(n), note(n), 0.4, 0.13, 'triangle', 0.06 + i * 0.075)),
   /** A latch, then something pleased with itself. */
   claim: () => {
     knock(1500, 0.7);

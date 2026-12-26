@@ -13,6 +13,8 @@ export interface Restore {
   where: Uint8Array;
   /** The variety each slot belongs to, or -1. */
   claims: number[];
+  /** Pieces in each slot. */
+  counts: number[];
   /** Where things were lying, or null for where the earthquake left them. */
   poses: Float32Array | null;
   /** Something was moving, or has gone from under something else, so it all has to settle first. */
@@ -26,6 +28,8 @@ export interface Tuning {
   reach: number;
   /** Pieces the magnet takes at once. */
   pull: number;
+  /** Pieces that come when called. */
+  call: number;
 }
 
 export type ToWorker =
