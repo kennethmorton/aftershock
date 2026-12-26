@@ -1,19 +1,16 @@
-// The radio on the counter. It knows one song, played on the same few oscillators as everything else here.
-import { audio } from './audio.ts';
+// The radio on the counter. It knows a few songs, played on the same oscillators as everything else here.
+import { audio, mixer } from './audio.ts';
+import { SONGS } from './songs.ts';
 
-const BEAT = 60 / 112;
-/** Semitones from C, in eighths. Eight bars, and a dot is a rest. */
-const TUNE = [
-  '7 . 9 7 . 4 . .', '5 . 7 5 . 2 . .', '4 . 5 7 . 12 . 9', '7 . . . . . 4 5',
-  '7 . 9 7 . 4 . .', '5 . 9 12 . 14 . .', '12 . 11 9 . 7 . 5', '4 . 2 0 . . . .',
-].flatMap((bar) => bar.split(' ').map((n) => (n === '.' ? null : Number(n))));
-const ROOTS = [0, 5, 0, 7, 9, 5, 7, 0];
+/** Times through a song before it goes on to the next. */
+const AGAIN = 3;
 
 export class Radio {
   private out: GainNode | null = null;
   private timer = 0;
   private at = 0;
   private step = 0;
+  private song = 0;
   private on = false;
 
   /** Starts it or stops it. Nothing happens until the browser allows sound. */
@@ -45,24 +42,32 @@ export class Radio {
       const small = context.createBiquadFilter();
       small.type = 'lowpass';
       small.frequency.value = 2600;
-      this.out.connect(small).connect(context.destination);
+      this.out.connect(small).connect(mixer());
       this.step = 0;
       this.at = context.currentTime + 0.1;
     }
     // After a pause there is no point in catching up.
     if (this.at < context.currentTime) this.at = context.currentTime + 0.05;
     while (this.at < context.currentTime + 0.6) {
-      const n = this.step % TUNE.length;
-      const root = ROOTS[Math.floor(n / 8)];
-      const note = TUNE[n];
-      if (note !== null) this.note(context, 72 + note, BEAT * 0.8, 0.24, 'triangle');
-      if (n % 4 === 0) this.note(context, 36 + root + (n % 8 ? 7 : 0), BEAT * 0.9, 0.42, 'triangle');
-      if (n % 4 === 2) for (const up of [0, root === 9 ? 3 : 4, 7]) this.note(context, 48 + root + up, BEAT * 0.3, 0.09, 'sawtooth');
-      this.at += BEAT / 2;
-      this.step++;
+      const { pace, bar, chords, tune, bass, strum } = SONGS[this.song];
+      const eighth = 30 / pace;
+      const n = this.step % tune.length;
+      const [root, minor] = chords[Math.floor(n / bar)];
+      const beat = n % bar;
+      const note = tune[n];
+      if (note !== null) this.note(context, 72 + note, eighth * 1.6, 0.24, 'triangle');
+      // Up and down between the root and the fifth.
+      if (bass.includes(beat)) this.note(context, 36 + root + (bass.indexOf(beat) % 2 ? 7 : 0), eighth * 1.8, 0.42, 'triangle');
+      if (strum.includes(beat)) for (const up of [0, minor ? 3 : 4, 7]) this.note(context, 48 + root + up, eighth * 0.6, 0.09, 'sawtooth');
+      this.at += eighth;
+      if (++this.step < tune.length * AGAIN) continue;
+      // A breath, and then something else.
+      this.step = 0;
+      this.song = (this.song + 1) % SONGS.length;
+      this.at += 1.6;
     }
   };
-  private note(context: AudioContext, key: number, seconds: number, volume: number, type: OscillatorType) {
+  private note(context: BaseAudioContext, key: number, seconds: number, volume: number, type: OscillatorType) {
     const osc = context.createOscillator();
     const gain = context.createGain();
     osc.type = type;

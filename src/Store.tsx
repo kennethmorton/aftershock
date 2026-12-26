@@ -1,7 +1,7 @@
 // The game's screens over the store: the goal, the money, the register, the list of goals and the menu.
 import { useState } from 'react';
 import { GOALS, HAT, JARS, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
-import type { Engine } from './engine.ts';
+import type { Engine, Lesson as Teach } from './engine.ts';
 import { TRACKS, away, canBuy, canBuyHat, garyParts, isLocked, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
 import { STORE_COUNT, varietyName } from './sim/items.ts';
 import { picture } from './view/wrappers.ts';
@@ -24,6 +24,7 @@ export function Store({ engine }: { engine: Engine }) {
     <>
       {blinks > 0 && <div className="blink" key={blinks} aria-hidden />}
       {floor && <div className="crosshair" aria-hidden />}
+      {floor && !shopping && engine.state.lessons.filter((lesson) => !engine.state.hint || lesson === 'walk' || lesson === 'look').map((lesson) => <Lesson key={lesson} lesson={lesson} />)}
       <div className="status">
         <button className="progress" onClick={engine.showGoals}>
           {next < 0 ? <b>Every goal done</b> : <Goal game={game} goal={next} />}
@@ -83,6 +84,26 @@ function Stars({ fixed }: { fixed: number }) {
   );
 }
 
+/** Shows somebody new what their hands are for. Each goes away as soon as they have done it. */
+function Lesson({ lesson }: { lesson: Teach }) {
+  switch (lesson) {
+    case 'walk': return (
+      <div className="lesson walk">
+        {isPhone ? <i className="thumb" /> : <span className="caps"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>}
+        <b>Walk</b>
+      </div>
+    );
+    case 'look': return (
+      <div className="lesson look">
+        <i className="thumb" />
+        <b>{isPhone ? 'Look' : 'Click to look'}</b>
+      </div>
+    );
+    case 'grab': return <div className="lesson low"><b>{isPhone ? 'Tap' : 'Click'} some candy</b></div>;
+    case 'rack': return <div className="lesson low"><b>Walk up to a rack</b></div>;
+  }
+}
+
 /** What it is, how far along it is, and what it pays. */
 function Goal({ game, goal }: { game: Progress; goal: number }) {
   const [text, stat, count, reward] = GOALS[goal];
@@ -91,8 +112,8 @@ function Goal({ game, goal }: { game: Progress; goal: number }) {
   return (
     <>
       <span><b>{text}</b> <em>${reward}</em></span>
-      <small>{done ? 'Done' : `${number(at)} of ${number(count)}`}</small>
-      <progress value={at} max={count} />
+      {(done || count > 1) && <small>{done ? 'Done' : `${number(at)} of ${number(count)}`}</small>}
+      {count > 1 && <progress value={at} max={count} />}
     </>
   );
 }
@@ -204,7 +225,7 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
   const [copied, setCopied] = useState('Copy a save code');
   const [code, setCode] = useState('');
   const [bad, setBad] = useState(false);
-  const { sound, music, unsaved, game } = engine.state;
+  const { sound, music, shadows, unsaved, game } = engine.state;
   const close = () => {
     setOpen(false);
     setSure(false);
@@ -233,6 +254,10 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
               <input type="checkbox" checked={stats} onChange={(e) => setStats(e.target.checked)} />
               Performance
             </label>
+            <label className="check">
+              <input type="checkbox" checked={shadows} onChange={(e) => engine.setShadows(e.target.checked)} />
+              Shadows
+            </label>
             {game.fixed.includes('radio') && (
               <label className="check">
                 <input type="checkbox" checked={music} onChange={(e) => engine.setMusic(e.target.checked)} />
@@ -251,6 +276,12 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
             <button disabled={!code.trim()} onClick={() => (engine.openCode(code) ? close() : setBad(true))}>Load</button>
           </div>
           {bad && <p className="bad" role="alert">That is not a whole save code.</p>}
+          {!isPhone && (
+            <p className="keys">
+              {[['WASD', 'walk'], ['Click', 'pick up'], ['Q', 'tip out'], ['E', 'spend'], ['G', 'goals'], ['Esc', 'free the mouse']]
+                .map(([key, does]) => <span key={key}><kbd>{key}</kbd> {does}</span>)}
+            </p>
+          )}
           <button className={sure ? 'go' : undefined} onClick={() => { if (sure) { close(); engine.startOver(); } else setSure(true); }}>
             {sure ? 'This throws your game away. Sure?' : 'Start over'}
           </button>

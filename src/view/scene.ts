@@ -1,4 +1,4 @@
-// Drawing. One InstancedMesh per kind of candy, one directional light with no shadows, four walls and a floor.
+// Drawing. One InstancedMesh per kind of candy, one directional light, shadows on the floor, four walls and a floor.
 import {
   BackSide, BoxGeometry, CapsuleGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, Group, HemisphereLight,
   InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
@@ -11,10 +11,12 @@ import { STRIDE } from '../sim/stock.ts';
 import { Atlas } from './atlas.ts';
 import type { Pose } from './camera.ts';
 import { decorate, type Fixed } from './decor.ts';
+import { Confetti } from './confetti.ts';
 import { Fittings } from './fittings.ts';
 import { Jars, jarSigns } from './jars.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
+import { Shadows } from './shadows.ts';
 import { Compass, Ghosts, Racks, dispose, furniture, rackSigns } from './shelf.ts';
 import { Tags } from './tags.ts';
 import { wrapperSheet, wrapperTexture } from './wrappers.ts';
@@ -152,13 +154,20 @@ export class StoreView {
   jars: Jars | null = null;
   private dockedAt = 0;
   private ghosts = new Ghosts();
+  private shadows = new Shadows();
+  /** One under each of the meshes. */
+  private under: InstancedMesh[] = [];
+  /** And one behind the furniture. */
+  private stands: Mesh | null = null;
+  readonly confetti = new Confetti();
+  private shaded = true;
   readonly compass = new Compass();
   /** Reaches the fronts of things on the shelves, which the lamp only grazes. It follows the player round. */
   private fill = new DirectionalLight('#fff4e4', 1.3);
   private lastDraw = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.scene.background = new Color(SKY);
     this.scene.fog = new Fog(SKY, 14, 34);
     this.lamp.position.set(3, 8, 2);
@@ -170,7 +179,7 @@ export class StoreView {
     this.dim.visible = false;
     this.dim.frustumCulled = false;
     this.dim.renderOrder = 9;
-    this.scene.add(this.ring, this.dim, this.room, this.tags.mesh, this.ghosts.group, this.compass.group);
+    this.scene.add(this.ring, this.dim, this.room, this.tags.mesh, this.ghosts.group, this.compass.group, this.confetti.mesh);
     this.tags.mesh.visible = false;
   }
 
@@ -212,11 +221,15 @@ export class StoreView {
       jarSigns(atlas, room.wallHeight);
       decorate(atlas, room, fixed);
       this.fittings = new Fittings(fixed, room.wallHeight, room.fixtures.find((f) => f.look === 'bear'));
-      this.room.add(furniture(room, fixed), atlas.build());
+      const stands = furniture(room, fixed);
+      this.stands = this.shadows.behind(stands.geometry);
+      this.stands.visible = this.shaded;
+      this.room.add(stands, atlas.build(), this.stands);
     }
     this.tags.hang(left, room.wallHeight);
     this.sky.intensity = lit ? 2.4 : 2;
     this.lamp.intensity = lit ? 1.5 : 1.15;
+    this.shadows.light(this.lamp.position, lit ? 0.3 : 0.4, room);
     const { halfX, halfZ, wallHeight } = room;
     const tiles = paint(512, 512, (g) => {
       g.fillStyle = '#f3e3cd';
@@ -301,6 +314,12 @@ export class StoreView {
       this.room.traverse((o) => o instanceof Mesh && o.material instanceof MeshBasicMaterial && o.material.color.set('#c3bcc6'));
     }
     if (this.fittings) this.room.add(this.fittings.group);
+  }
+  /** Turns the shadows on or off, for phones with enough on their plate. */
+  shade(on: boolean) {
+    this.shaded = on;
+    for (const mesh of this.under) mesh.visible = on;
+    if (this.stands) this.stands.visible = on;
   }
   /** Gary's hat: whether he has it, and whether it has slipped. */
   wear(on: boolean, crooked: boolean) {
@@ -420,6 +439,11 @@ export class StoreView {
       mesh.dispose();
       mesh.geometry.dispose();
     }
+    for (const mesh of this.under) {
+      this.scene.remove(mesh);
+      // The box ones are the candy's own shape, and have gone already.
+      mesh.geometry.dispose();
+    }
     const counts = KINDS.map(() => 0);
     this.varieties = varieties;
     this.kinds = varieties.map((v) => KINDS.indexOf(VARIETIES[v].kind));
@@ -437,6 +461,9 @@ export class StoreView {
       this.scene.add(mesh);
       return mesh;
     });
+    this.under = this.meshes.flatMap((mesh, k) => (mesh ? [this.shadows.under(mesh, KINDS[k].shape)] : []));
+    this.scene.add(...this.under);
+    this.shade(this.shaded);
     for (let i = 0; i < varieties.length; i++) this.place(i, transforms.subarray(i * STRIDE, (i + 1) * STRIDE));
   }
 
@@ -489,6 +516,7 @@ export class StoreView {
     this.outline.uniforms.time.value = now / 1000;
     this.outline.uniforms.player.value.set(player.x, 0, player.z);
     this.ghosts.update(dt);
+    this.confetti.update(dt);
     this.camera.position.set(pose.x, pose.y, pose.z);
     this.camera.rotation.set(pose.pitch, pose.yaw, 0);
     this.fill.position.set(Math.sin(pose.yaw) * 6, 1, Math.cos(pose.yaw) * 6);

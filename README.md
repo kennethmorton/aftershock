@@ -2,8 +2,8 @@
 
 An earthquake has wrecked a candy store and you put it back in order. A 3D browser game for phones and computers with thousands of real physics objects.
 
-`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 5,
-changed after two rounds of playtests**: 3,262 packaged pieces in 84 brands of seven kinds, 54 racks
+`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 6, the last
+one, changed after two rounds of playtests**: 3,262 packaged pieces in 84 brands of seven kinds, 54 racks
 with 322 slots, in a store with aisles, corners and things on the walls, plus 1,200
 jawbreakers for ten jars, money, goals, eleven upgrades, fifteen repairs and saving. Of the wands in the brief,
 Levitate became the magnet, Reveal and Summon are the X-ray and "Come here" at the register, and Split is Split.
@@ -26,6 +26,9 @@ brand goes in which slot is up to the player, and nothing says what kind a goofy
   five, set by `STACK`. They can be anywhere on the racks for its kind.
 - Every slot of a kind holds the same, and a brand's share of them holds exactly all of it. So
   however the slots are given out, nobody can paint themselves into a corner. A test tries.
+
+Nobody is told how to play. Somebody new is shown where their thumbs go, or which keys, and each of those goes away as
+soon as they have done it (`teach` in `src/engine.ts`). A rack that turns something down says what it does take.
 
 Goals pay once each. The first one not done is always on screen, and the last three in `GOALS` stay
 secret until they happen. Conveniences are bought: stacking the basket, showing only what fits the
@@ -91,6 +94,14 @@ suggested after. New repairs go at the end of `BROKEN`, and there is no room for
 Saves and codes from before there were repairs or jawbreakers open as they were, with everything broken and all of those
 on the floor. That works because the jawbreakers come after everything else in `varietiesFor`, and the bake drops them last.
 Saves from before the 54 racks (version 2) keep their money and upgrades and get a fresh earthquake.
+
+## Sound
+
+Everything is made on the spot, with no recordings. `audio.ts` has the noises and the mixer, with a limiter on the end so that a
+lot at once does not crackle. `ambience.ts` has what goes on by itself: footsteps, wrappers and jawbreakers being waded
+through, going by how many pieces the physics moved, the lamps, and the wind where the window was. The radio in the store knows three songs.
+
+What a piece sounds like goes by its shape and size, and **never by its kind**, or it would give the game away.
 
 ## Sharpness
 
@@ -158,7 +169,10 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/view/decor.ts` | The posters, the murals, what is painted on the floor and ceiling, and Gary. |
 | `src/view/tags.ts` | The price tags. |
 | `src/view/fittings.ts` | What moves by itself: dying lamps, the disco floor, the hat. |
-| `src/view/radio.ts` | The one song. |
+| `src/view/audio.ts`, `ambience.ts` | The noises, the mixer, and what the store sounds like by itself. |
+| `src/view/radio.ts`, `songs.ts` | The radio, and what it knows. |
+| `src/view/shadows.ts` | Flattens everything on to the floor a second time, in the dark. |
+| `src/view/confetti.ts` | For a slot, a jar or a rack that is done. |
 | `src/view/atlas.ts` | Puts all of those, and the signs on the racks, on one texture and in one draw call. |
 | `src/view/sharpness.ts` | How many pixels to draw. |
 | `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
@@ -214,6 +228,8 @@ All of these were learned the slow way, against Rapier 0.21.
 - **A spill of marbles is one big touching group** if you are careless about what counts as touching. They get a real
   distance test (`closeGroups` in `world.ts`), and no ring of pinned ones round the player, or every step wakes all 400.
 - **The bowl is the first jar.** Until it is full, that jar's numbers are the bowl's.
+- **Shadows are only on the floor,** and share the candy's own list of positions, so they cost draw calls but nothing per piece.
+  Each spot is darkened once, by the stencil buffer. The menu can turn them off.
 - **Posters never say what kind of candy a brand is.** That is the puzzle.
 - **A repair draws the whole room again** (`dress` in `scene.ts`), because nearly all of it is one shape and one
   picture. That is a noticeable pause on a phone, and the white blink is there to cover it. Do not do it for anything that

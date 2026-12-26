@@ -138,9 +138,6 @@ function Hud({ engine }: { engine: Engine }) {
       {state.notice && (
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
-      {!isPhone && walking && (
-        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. Q tips the basket out, G shows goals, E spends money at the register or a price tag{state.game.levels.magnet ? ', F is the magnet' : ''}{state.game.levels.reveal ? ', R is the X-ray' : ''}{state.game.levels.summon ? ', C is the summon' : ''}{state.game.levels.scoop ? ', V scoops' : ''}{state.game.levels.split ? ', X splits' : ''}.</p>
-      )}
       {!isPhone && !playing && !job && !showResults && (
         <p className="hint keys">
           Click to look around, Esc for the mouse. WASD walks. Click grabs, right click puts down, Q tips the basket out.

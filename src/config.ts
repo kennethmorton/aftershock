@@ -195,7 +195,7 @@ const BROKEN = [
   { id: 'gary2', name: 'Gary', does: 'Give Gary his arms back', done: 'He is waving. He does not know who at.', price: 650, x: 0.85, y: 1.5, z: -0.75 },
   { id: 'mural', name: 'Mural', does: 'Touch up the mural', done: 'Good as new, and as subtle.', price: 800, x: -9.5, y: 1.6, z: 0.15 },
   { id: 'neon', name: 'Neon', does: 'Plug the neon in', done: 'You can feel it in your teeth.', price: 950, x: 5.5, y: 1.6, z: 6 },
-  { id: 'radio', name: 'Radio', does: 'Fix the radio', done: 'It knows one song.', price: 1100, x: -1.3, y: 1.75, z: 2.7 },
+  { id: 'radio', name: 'Radio', does: 'Fix the radio', done: 'It knows three songs.', price: 1100, x: -1.3, y: 1.75, z: 2.7 },
   { id: 'disco', name: 'Disco', does: 'Fix the disco floor', done: 'Nobody asked for this.', price: 1250, x: 0, y: 1.5, z: 1.1 },
   { id: 'gary3', name: 'Gary', does: 'Put Gary\'s head back on', done: 'He saw everything.', price: 1500, x: 0.85, y: 1.5, z: -0.75 },
 ] as const;
@@ -291,7 +291,7 @@ export type Stat =
  */
 export const GOALS: [text: string, stat: Stat, count: number, reward: number, after?: string][] = [
   ['Pick something up', 'grabbed', 1, 2],
-  ['Find something its slot', 'claimed', 1, 5],
+  ['Put something on the right rack', 'claimed', 1, 5],
   ['Put 5 pieces away', 'placed', 5, 5],
   ['Spend some money', 'spent', 1, 5],
   ['Fill a slot', 'full', 1, 10],
@@ -374,6 +374,22 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number, af
   ['Put 500 jawbreakers in jars', 'round', 500, 75, 'Fill 50 slots'],
   ['Fill 5 jars', 'jars', 5, 100, 'Put 500 pieces away'],
   ['Fill all ten jars', 'jars', 10, 250, 'Put 2,000 pieces away'],
+  // The back half used to go very quiet.
+  ['Put 1,500 pieces away', 'placed', 1500, 50, 'Finish 25 racks'],
+  ['Put 2,500 pieces away', 'placed', 2500, 60, 'Put 2,000 pieces away'],
+  ['Put 3,000 pieces away', 'placed', 3000, 60, 'Put 2,000 pieces away'],
+  ['Fill 75 slots', 'full', 75, 30, 'Put 500 pieces away'],
+  ['Fill 150 slots', 'full', 150, 40, 'Put 1,000 pieces away'],
+  ['Fill 250 slots', 'full', 250, 50, 'Put 2,000 pieces away'],
+  ['Fill 300 slots', 'full', 300, 60, 'Put 2,000 pieces away'],
+  ['Finish 17 racks', 'shelves', 17, 40, 'Put 1,000 pieces away'],
+  ['Finish 35 racks', 'shelves', 35, 50, 'Fill 200 slots'],
+  ['Finish 45 racks', 'shelves', 45, 60, 'Put 2,000 pieces away'],
+  ['Put 250 jawbreakers in jars', 'round', 250, 30, 'Put 250 pieces away'],
+  ['Put 800 jawbreakers in jars', 'round', 800, 40, 'Fill 200 slots'],
+  ['Put 1,000 jawbreakers in jars', 'round', 1000, 50, 'Fill 200 slots'],
+  ['Fill 3 jars', 'jars', 3, 40, 'Finish 10 racks'],
+  ['Fill 8 jars', 'jars', 8, 50, 'Fill 200 slots'],
 ];
 /** Nobody should be told to aim for these. They stay off the screen until they happen. */
 export const SECRET: ReadonlySet<Stat> = new Set(['wrong', 'tipped']);

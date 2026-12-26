@@ -10,14 +10,16 @@ import {
   valueOf, type Progress, type Saved, type Tally,
 } from './game.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
-import { STORE_COUNT, isRound, kindOf, slotful, varietiesFor, varietyName } from './sim/items.ts';
-import { jarUnder } from './sim/jars.ts';
+import { KINDS, PACKED, STORE_COUNT, VARIETIES, isRound, kindOf, slotful, varietiesFor, varietyName } from './sim/items.ts';
+import { BOWL, jarAt, jarUnder } from './sim/jars.ts';
 import { SLOTS, kindAt, slotAt, slotsOf, toLocal, toWorld, widthOf } from './sim/shelf.ts';
 import { furnitureAt, sees } from './sim/sight.ts';
 import type { FromWorker, Load, StepMessage, ToWorker, Tuning } from './sim/protocol.ts';
+import { MOVED_STRIDE } from './sim/protocol.ts';
 import { STRIDE } from './sim/stock.ts';
 import { spawnWorker } from './sim/spawn.ts';
-import { setMuted, sounds, unlock } from './view/audio.ts';
+import { Ambience } from './view/ambience.ts';
+import { rest, setMuted, sounds, unlock } from './view/audio.ts';
 import { AutoTilt, between, eyePose, garyPose, sortingPose } from './view/camera.ts';
 import { Controls } from './view/controls.ts';
 import { Recording, mean, percentile, rates as frameRates } from './view/meter.ts';
@@ -39,7 +41,12 @@ export interface Readout {
   resolution: number;
 }
 
+/** The few things that nobody can be expected to guess. */
+export type Lesson = 'walk' | 'look' | 'grab' | 'rack';
+
 export interface EngineState {
+  lessons: Lesson[];
+  shadows: boolean;
   load: Load;
   loading: boolean;
   readout: Readout;
@@ -175,6 +182,13 @@ export class Engine {
   /** How many of those are on their way to each slot. */
   private coming = SLOTS.map(() => 0);
   private radio = new Radio();
+  private ambience = new Ambience();
+  /** Of the pieces that moved in the last step, how many were jawbreakers. */
+  private round = 0;
+  /** How far the player has turned, and how long they have had something in the basket, for as long as they need telling. */
+  private turned = 0;
+  private lastYaw = 0;
+  private carrying = 0;
   /** The look at Gary: when it began, whether the ground is going to move, and what comes after it. */
   private scene: { from: number; quake: boolean; shook: boolean; then: () => void } | null = null;
   private wakeLock: { release(): Promise<void> } | null = null;
@@ -188,7 +202,7 @@ export class Engine {
       loading: true,
       readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
       job: null, mayDoze: false, rows: loadRows(), soak: [], soakLoad: null, notice: null,
-      basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, sound: true, music: true, blinks: 0, hint: null,
+      basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, ...preferred(), blinks: 0, hint: null,
       ...emptyHands(STORE_LOAD.layout, newGame()), game: newGame(), unsaved: false,
     };
     this.controls.onTap = this.tap;
@@ -198,6 +212,7 @@ export class Engine {
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
     this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
     window.addEventListener('resize', this.resize);
+    this.view.shade(this.state.shadows);
     document.addEventListener('visibilitychange', this.visibility);
     window.addEventListener('pagehide', () => this.save());
     for (const event of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(event, unlock, { passive: true });
@@ -239,6 +254,7 @@ export class Engine {
     this.told = false;
     this.quiet = 0;
     this.scent = null;
+    this.round = this.turned = this.carrying = 0;
     this.walked = 0;
     this.where = saved ? saved.where.slice() : new Uint8Array(load.count);
     this.canDock = true;
@@ -393,6 +409,12 @@ export class Engine {
     else {
       if (data.basket) this.fill(data.basket);
       if (data.cup) this.fillCup(data.cup);
+      if (this.playing) {
+        const moved = new Float32Array(data.buffer);
+        this.round = 0;
+        // Those come last in the store.
+        for (let k = 0; k < data.moved; k++) if (moved[k * MOVED_STRIDE] >= PACKED) this.round++;
+      }
       this.playback?.push(data);
       this.last = data;
       this.walkDone = data.walkDone;
@@ -424,7 +446,10 @@ export class Engine {
       if (stack) stack.items.push(item);
       else basket.push({ variety, items: [item] });
     }
-    if (items.length > had) sounds.grab(items.length);
+    if (items.length > had) {
+      sounds.grab(items.length);
+      sounds.handle(VARIETIES[this.varieties[items[items.length - 1]]].kind.shape);
+    }
     const { inHand, target } = this.state;
     const cells = this.state.cells.map((item) => (item !== null && items.includes(item) ? item : null));
     if (this.playing) {
@@ -465,6 +490,7 @@ export class Engine {
     if (got.length === 1) {
       this.scent = this.varieties[got[0]];
       sounds.grab(cup.length);
+      sounds.handle(VARIETIES[this.scent].kind.shape);
     }
     this.count({ grabbed: this.state.game.tally.grabbed + got.length });
     if (this.toldJars || this.state.game.bowl) return;
@@ -655,6 +681,10 @@ export class Engine {
       if (this.pouredAt < now - 200) buzz(8);
       this.pouredAt = now;
     }
+    if (finished !== 'one') {
+      const [x, y, z] = finished === 'bowl' ? BOWL : jarAt(jar);
+      this.view.confetti.throw([x, y + (finished === 'bowl' ? 0.12 : JARS.height + 0.05), z], [0, -1], 0.16, 60);
+    }
     if (finished === 'bowl') {
       sounds.slot();
       buzz([20, 30, 40]);
@@ -719,6 +749,7 @@ export class Engine {
   setSound(sound: boolean) {
     setMuted(!sound);
     this.set({ sound });
+    this.prefer();
     this.tuneIn();
   }
 
@@ -842,12 +873,28 @@ export class Engine {
 
   setMusic(music: boolean) {
     this.set({ music });
+    this.prefer();
     this.tuneIn();
+  }
+  setShadows(shadows: boolean) {
+    this.set({ shadows });
+    this.view.shade(shadows);
+    this.prefer();
+  }
+  /** Nobody wants to turn anything off twice. */
+  private prefer() {
+    const { sound, music, shadows } = this.state;
+    try {
+      localStorage.setItem(PREFERRED, JSON.stringify({ sound, music, shadows }));
+    } catch {
+      // Private browsing. They will have to.
+    }
   }
   /** Starts the radio or stops it, depending on everything that has a say in it. */
   private tuneIn() {
     const { game, music, sound } = this.state;
     this.radio.play(this.playing && music && sound && !document.hidden && game.fixed.includes('radio'));
+    this.ambience.play(this.playing && sound && !document.hidden);
   }
 
   /** The tag that can be reached from where the player is, or null. */
@@ -918,6 +965,25 @@ export class Engine {
     this.pushing = 0;
     this.set({ docked: shelf, chosen: null, shopping: false });
     this.guide();
+  }
+
+  /** What somebody new still has to find out, going by what they have not done yet. Nothing, once they have put a piece away. */
+  private teach(dt: number) {
+    const { game, docked, lessons } = this.state;
+    const { grabbed, walked } = game.tally;
+    const { yaw } = this.controls;
+    this.turned += Math.min(0.3, Math.abs(yaw - this.lastYaw));
+    this.lastYaw = yaw;
+    this.carrying = this.held ? this.carrying + dt : 0;
+    const now: Lesson[] = [];
+    if (!game.claims.some((v) => v >= 0) && !this.busy && docked === null) {
+      if (walked + this.walked < 1.5) now.push('walk');
+      if (this.turned < 0.5 && !grabbed) now.push('look');
+      if (!now.length && !grabbed) now.push('grab');
+      // Most people want a few before they go anywhere.
+      if (this.carrying > 12) now.push('rack');
+    }
+    if (now.join() !== lessons.join()) this.set({ lessons: now });
   }
 
   /** The rack beside this one that a place on the screen is over, or -1. */
@@ -1111,7 +1177,11 @@ export class Engine {
     // The right idea, but there is no room. That is nobody's mistake.
     if (game.claims[slot] === variety) this.say('That slot is full.');
     else if (game.claims[slot] < 0 && kindAt(slot) === kindOf(variety)) this.say(`${varietyName(variety)} has all the slots it needs. Find one with room.`);
-    else this.count({ wrong: game.tally.wrong + 1, run: 0 });
+    else {
+      this.count({ wrong: game.tally.wrong + 1, run: 0 });
+      // What it says on the rack, which cannot be seen from here. Not what the piece is.
+      this.say(`${game.claims[slot] < 0 || kindAt(slot) !== kindOf(variety) ? KINDS.find((k) => k.id === kindAt(slot))!.name : varietyName(game.claims[slot])} only.`, true);
+    }
     this.view.racks!.flash(slot, '#e0344f', 0.6);
     sounds.wrong();
     buzz([18, 40, 18]);
@@ -1141,6 +1211,13 @@ export class Engine {
     racks.flash(slot, big ? '#2fb8a0' : finished === 'claim' ? '#ffd34d' : '#ffffff', finished === 'piece' ? 0.3 : 1);
     // Goes up as the slot fills.
     sounds.place(Math.floor(((count - 1) / slotful(kindOf(variety))) * 10));
+    sounds.handle(VARIETIES[variety].kind.shape);
+    if (big) {
+      const { shelf, x, board } = SLOTS[slot];
+      const rack = SHELVES[shelf];
+      const whole = finished === 'shelf';
+      this.view.confetti.throw(toWorld(rack, [whole ? 0 : x, board + 0.18, 0.04]), [Math.sin(rack.yaw), Math.cos(rack.yaw)], whole ? widthOf(rack) : SHELF.slotWidth, whole ? 90 : 34);
+    }
     buzz(big ? [20, 30, 40] : finished === 'claim' ? [12, 30, 22] : 9);
     if (finished === 'claim') sounds.claim();
     if (finished === 'slot') sounds.slot();
@@ -1248,6 +1325,8 @@ export class Engine {
     if (!this.busy && dt < 1) this.playedMs += dt * 1000;
     if (docked !== null) this.sorting = docked;
     this.swing = Math.min(1, Math.max(0, this.swing + (docked !== null ? dt : -dt) / SHELF.dockSeconds));
+    this.ambience.update(dt, { ...player, yaw: this.controls.yaw, stirred: this.last?.moved ?? 0, round: this.round, fixed: this.state.game.fixed });
+    this.teach(dt);
     if (docked !== null || this.busy) return;
 
     const gap = Math.hypot(
@@ -1335,6 +1414,7 @@ export class Engine {
   private visibility = () => {
     this.controls.release();
     this.send({ type: 'pause', on: document.hidden });
+    rest(document.hidden);
     if (document.hidden) this.save();
     this.tuneIn();
     if (document.hidden) this.stopJob?.('The page was hidden, so the run was cut short. Finished rows are kept.');
@@ -1455,10 +1535,24 @@ export class Engine {
 const STORE_LOAD: Load = { count: STORE_COUNT, layout: 'store', dormant: isPhone };
 const emptyHands = (layout: Layout, game: Progress) => ({
   cells: new Array<number | null>(layout === 'store' ? valueOf(game, 'capacity') : roomFor(layout).capacity).fill(null),
-  cup: [] as number[], chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false, atTag: null, watching: false,
+  lessons: [] as Lesson[], cup: [] as number[], chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false, atTag: null, watching: false,
 });
 
 const FULL = (playing: boolean) => `The basket is full. ${playing ? 'Take it to a shelf.' : 'Put something down.'}`;
+const PREFERRED = 'aftershock-settings';
+function preferred(): Pick<EngineState, 'sound' | 'music' | 'shadows'> {
+  const said = { sound: true, music: true, shadows: true };
+  try {
+    const kept = JSON.parse(localStorage.getItem(PREFERRED) ?? '{}');
+    said.sound = kept.sound !== false;
+    said.music = kept.music !== false;
+    said.shadows = kept.shadows !== false;
+  } catch {
+    // Then it is on.
+  }
+  setMuted(!said.sound);
+  return said;
+}
 const CUP_FULL = 'The cup is full. Take it to the jar counter.';
 /** A tap on the wrist from phones that can. iPhones cannot. */
 function buzz(pattern: number | number[]) {

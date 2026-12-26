@@ -142,6 +142,15 @@ test('the jars hold exactly what was spilled', () => {
   for (const v of ROUNDS) assert.equal(varieties.slice(PACKED).filter((x) => x === v).length, JARS.holds);
 });
 
+test('goals of the same sort are suggested smallest first', () => {
+  const reached = new Map<string, number>();
+  for (const goal of ORDER) {
+    const [text, stat, count] = GOALS[goal];
+    assert.ok(count > (reached.get(stat) ?? 0), `${text} comes after ${reached.get(stat)}`);
+    reached.set(stat, count);
+  }
+});
+
 test('a goal pays once, when it is reached', () => {
   let p: Progress = { ...newGame(), tally: { ...newGame().tally, grabbed: 1 } };
   const first = award(p);
