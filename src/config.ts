@@ -2,9 +2,9 @@
 
 export const COUNTS = [500, 1000, 3000, 5000, 8000] as const;
 export const LAYOUTS = ['heaps', 'pile'] as const;
-/** `bars` is the game so far. The other two are the stress test. */
-export type Layout = 'bars' | (typeof LAYOUTS)[number];
-export const LAYOUT_NAMES: Record<Layout, string> = { bars: 'Bars by hand', heaps: 'Heaps of 100', pile: 'One giant pile' };
+/** `store` is the game. The other two are the stress test. */
+export type Layout = 'store' | (typeof LAYOUTS)[number];
+export const LAYOUT_NAMES: Record<Layout, string> = { store: 'The store', heaps: 'Heaps of 100', pile: 'One giant pile' };
 
 /** Something solid standing on the floor. */
 export interface Fixture {
@@ -21,7 +21,7 @@ export interface Room {
   wallHeight: number;
   start: { x: number; z: number; yaw: number };
   fixtures: Fixture[];
-  /** Items the basket holds. */
+  /** Items the basket holds, before any upgrades. */
   capacity: number;
   /** How far from the eye an item can be grabbed or put down. */
   reach: number;
@@ -32,22 +32,14 @@ export const ROOM: Room = {
   halfX: 12, halfZ: 8, wallHeight: 3.2, start: { x: -10.9, z: 0, yaw: -Math.PI / 2 }, fixtures: [], capacity: 20, reach: 3.4,
 };
 
-/** The shelf unit in the bars room. A slot is two bars across, five high and three deep. */
+/** Every shelf unit is the same piece of furniture: two boards, with five or four slots on each. */
 export const SHELF = {
-  x: 0,
-  /** Its front. It faces +z. */
-  front: -2.35,
-  depth: 0.4,
+  width: 1.55,
+  depth: 0.42,
   height: 2.05,
-  /** Height of the board the bars stand on. */
-  board: 1,
-  slotWidth: 0.31,
-  across: 2,
-  high: 5,
-  deep: 3,
-  /** Which variety each slot takes, left to right. */
-  varieties: [0, 2, 4, 6, 8],
-  /** Steps a bar takes from the hand to its place. */
+  /** Heights of the two boards. */
+  boards: [1.14, 0.68],
+  /** Steps a piece takes from the hand to its place. */
   placeSteps: 13,
   /** How far in front of the shelf walking up to it starts sorting. */
   dockDistance: 0.75,
@@ -55,22 +47,66 @@ export const SHELF = {
   dockSeconds: 0.4,
 };
 
-/** Milestone 2: one small room and 150 bars. */
-export const BARS_ROOM: Room = {
-  halfX: 3.5, halfZ: 2.75, wallHeight: 2.8, start: { x: 0, z: 2.2, yaw: 0 }, capacity: 5, reach: 2.5,
+export interface Section {
+  /** The kind of candy it takes. See KINDS in sim/items.ts. */
+  kind: string;
+  name: string;
+  colour: string;
+  /** The middle of the shelf's front, and the way it faces: 0 is towards +z. Quarter turns only. */
+  x: number;
+  z: number;
+  yaw: number;
+  /** Slots on each board, and how pieces stack in one. A row is `across` times `high`. */
+  columns: number;
+  across: number;
+  high: number;
+  deep: number;
+}
+/** In the same order as KINDS, so a slot has the same number as the variety that goes in it. */
+export const SECTIONS: Section[] = [
+  { kind: 'bar', name: 'Bars', colour: '#c22f4b', x: -4, z: -5.58, yaw: 0, columns: 5, across: 2, high: 5, deep: 6 },
+  { kind: 'gum', name: 'Gum', colour: '#17685f', x: 4, z: -5.58, yaw: 0, columns: 4, across: 3, high: 5, deep: 5 },
+  { kind: 'gummies', name: 'Gummies', colour: '#7a3f94', x: -8.58, z: 1, yaw: Math.PI / 2, columns: 4, across: 3, high: 3, deep: 8 },
+  { kind: 'taffy', name: 'Taffy', colour: '#b0560f', x: 8.58, z: 1, yaw: -Math.PI / 2, columns: 5, across: 2, high: 8, deep: 5 },
+];
+
+export const REGISTER = { x: 0, z: 5.68, halfX: 0.9, halfZ: 0.32, height: 1, /** How near counts as being at it. */ near: 1.3 };
+
+export const STORE: Room = {
+  halfX: 9, halfZ: 6, wallHeight: 3, start: { x: 0, z: 3.7, yaw: 0 }, capacity: 5, reach: 2.5,
   fixtures: [
-    { x: SHELF.x, z: SHELF.front - SHELF.depth / 2, halfX: 0.83, halfZ: SHELF.depth / 2, height: SHELF.height },
-    { x: 1.9, z: 0.9, halfX: 0.7, halfZ: 0.3, height: 0.95 },
+    ...SECTIONS.map(({ x, z, yaw }) => {
+      const side = Math.abs(Math.sin(yaw)) > 0.5;
+      const half = SHELF.width / 2 + 0.05;
+      return {
+        x: x - Math.sin(yaw) * (SHELF.depth / 2), z: z - Math.cos(yaw) * (SHELF.depth / 2),
+        halfX: side ? SHELF.depth / 2 : half, halfZ: side ? half : SHELF.depth / 2, height: SHELF.height,
+      };
+    }),
+    { x: REGISTER.x, z: REGISTER.z, halfX: REGISTER.halfX, halfZ: REGISTER.halfZ, height: REGISTER.height },
+    // Counters, low enough to see over.
+    { x: -4.2, z: -1.5, halfX: 1.2, halfZ: 0.3, height: 0.9 },
+    { x: 4.2, z: -1.5, halfX: 1.2, halfZ: 0.3, height: 0.9 },
+    { x: -3.4, z: 2.5, halfX: 0.3, halfZ: 1, height: 0.9 },
+    { x: 3.4, z: 2.5, halfX: 0.3, halfZ: 1, height: 0.9 },
   ],
 };
-export const BARS = {
-  count: 150,
-  /** Heap centres. What is not in a heap is strewn about. */
-  heaps: [[-2.1, -0.7], [0.1, 0.1], [2.5, -1.2]] as [number, number][],
-  perHeap: 36,
+/** How the store's stock lies after the earthquake. What is not in a heap is strewn about. */
+export const WRECK = { heaps: 26, perHeap: 80, spacing: 1.9 };
+
+export const COINS = {
+  /** For every piece in its slot, then on top of that for a full row, a full slot and a whole section. */
+  piece: 1, row: 5, slot: 25, section: 250,
+};
+export type Upgrade = 'speed' | 'capacity' | 'radar';
+/** Four values each: what the player starts with, then three levels to buy. */
+export const UPGRADES: Record<Upgrade, { name: string; what: string; unit: string; values: number[]; prices: number[] }> = {
+  speed: { name: 'Quicker feet', what: 'Walk faster', unit: 'm/s', values: [3, 4, 5, 6], prices: [25, 150, 450] },
+  capacity: { name: 'Bigger basket', what: 'Carry more', unit: 'pieces', values: [5, 10, 20, 40], prices: [50, 200, 600] },
+  radar: { name: 'Candy radar', what: 'Outlines the section you are on', unit: 'm', values: [0, 4, 8, 16], prices: [80, 250, 500] },
 };
 
-export const roomFor = (layout: Layout) => (layout === 'bars' ? BARS_ROOM : ROOM);
+export const roomFor = (layout: Layout) => (layout === 'store' ? STORE : ROOM);
 
 /** The camera looks down by itself at a clump of items just ahead, and levels out after it. */
 export const TILT = {
@@ -154,12 +190,12 @@ export const HANDS = {
   putSteps: 14,
 };
 
-export type Power = 'reveal' | 'levitate' | 'summon' | 'split';
+export type Power = 'reveal' | 'magnet' | 'summon' | 'split';
 export const POWERS = {
   /** Shows every item of the target variety through the mess. */
   reveal: { cooldown: 20, seconds: 5 },
-  /** Lifts everything but the target out of a circle. */
-  levitate: { cooldown: 15, seconds: 6, radius: 1, height: 1.65 },
+  /** Pulls in whatever is nearest, target or not, until the basket is full. */
+  magnet: { cooldown: 12, most: 20, radius: 2.6 },
   /** Pulls target items that nothing is lying on into the basket, nearest first. */
   summon: { cooldown: 25, most: 20, radius: 8 },
   /** Sorts the spheres in a circle into one patch per colour. */

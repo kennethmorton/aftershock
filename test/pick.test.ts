@@ -43,3 +43,14 @@ test('a turned item is hit where it really is', () => {
   poses.set(shape.x > shape.z ? [0, 0, s, s] : [s, 0, 0, s], 3);
   assert.equal(cast(poses, Uint8Array.of(bar), along, down, 3).item, -1);
 });
+
+test('a piece the player is after beats the one next to it', () => {
+  const poses = lay([0, 0.02, 0], [0.06, 0.02, 0], [0.3, 0.02, 0]);
+  const wanted = (v: number) => v === sphere;
+  assert.equal(pick(poses, Uint8Array.of(bar, sphere, sphere), eye, down, 3, 0.05, wanted), 1);
+  // With none about, the tap means what it hit.
+  assert.equal(pick(poses, Uint8Array.of(bar, bar, sphere), eye, down, 3, 0.05, wanted), 0);
+  // One buried under something else is not there to be had.
+  const buried = lay([0, 0.08, 0], [0, 0.02, 0]);
+  assert.equal(pick(buried, Uint8Array.of(bar, sphere), eye, down, 3, 0.05, wanted), 0);
+});

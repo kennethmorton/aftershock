@@ -11,6 +11,8 @@ const post = (message: FromWorker, transfer: Transferable[] = []) =>
   (self as unknown as Worker).postMessage(message, transfer);
 
 const STEP_MS = 1000 / PHYSICS.hz;
+/** The longest a saved store gets to settle while it loads. */
+const SETTLE_STEPS = 240;
 
 let world: StoreWorld | null = null;
 let hands: Hands | null = null;
@@ -33,7 +35,7 @@ async function bake(load: Load): Promise<Float32Array> {
   return transforms;
 }
 
-async function load(message: Load & { run: number }) {
+async function load(message: Extract<ToWorker, { type: 'load' }>) {
   run = message.run;
   clearTimeout(timer);
   world?.free();
@@ -42,8 +44,20 @@ async function load(message: Load & { run: number }) {
     const [start] = await Promise.all([bake(message), initPhysics()]);
     if (run !== message.run) return; // Something else was asked for meanwhile.
     const varieties = varietiesFor(message.count, message.layout);
-    world = new StoreWorld(varieties, start, { asleep: true, dormant: message.dormant, room: roomFor(message.layout) });
+    const { restore } = message;
+    const loose = !!restore?.loose;
+    world = new StoreWorld(varieties, restore?.poses ?? start, {
+      asleep: !loose, dormant: message.dormant && !loose, room: roomFor(message.layout),
+      away: restore && ((i) => restore.where[i] !== 0),
+    });
     hands = new Hands(world, varieties);
+    if (restore) hands.restore(restore.where);
+    world.speed = message.speed;
+    hands.capacity = message.capacity;
+    if (loose) {
+      for (let n = 0; n < SETTLE_STEPS && (n < 5 || world.stats.awake); n++) world.step();
+      world.dormant = message.dormant;
+    }
     // The first step sorts every new body into the broad phase. That is loading, not playing.
     world.step();
     spare = [];
@@ -113,6 +127,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
     case 'walk':
       world?.startWalk();
       break;
+    case 'tune':
+      if (world) world.speed = data.speed;
+      if (hands) hands.capacity = data.capacity;
+      break;
     case 'grab':
       hands?.grab(data.item);
       break;
@@ -120,16 +138,16 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       hands?.put(data.item, data.x, data.y, data.z);
       break;
     case 'tip':
-      hands?.tip(data.x, data.z);
+      hands?.tip(data.x, data.z, data.only);
       break;
     case 'shelve':
-      hands?.shelve(data.item, data.slot, data.from);
+      hands?.shelve(data.item, data.from);
       break;
     case 'power': {
       if (!hands) break;
       const { power, target, x, z } = data;
       const count =
-        power === 'levitate' ? hands.levitate(target, x, z)
+        power === 'magnet' ? hands.magnet(x, z)
         : power === 'split' ? hands.split(x, z)
         : target === null ? 0 : hands.summon(target);
       post({ type: 'cast', run, power, count });

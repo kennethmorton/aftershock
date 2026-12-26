@@ -49,6 +49,8 @@ export class StoreWorld {
   readonly player: { x: number; z: number };
   /** Direction the player wants to go, in world space, length 0 to 1. */
   readonly wish = { x: 0, z: 0 };
+  /** Metres per second. */
+  speed: number = PLAYER.speed;
   /** Next waypoint of the benchmark walk, or -1 when a person is driving. */
   walking = -1;
   dormant: boolean;
@@ -85,7 +87,11 @@ export class StoreWorld {
   private pos0: { x: number; z: number };
   private rot = { x: 0, y: 0, z: 0, w: 1 };
 
-  constructor(varieties: Uint8Array, start: Float32Array, options: { asleep: boolean; dormant: boolean; room?: Room }) {
+  constructor(varieties: Uint8Array, start: Float32Array, options: {
+    asleep: boolean; dormant: boolean; room?: Room;
+    /** Items that start off out of physics: held, or on a shelf. */
+    away?: (i: number) => boolean;
+  }) {
     const room = (this.room = options.room ?? ROOM);
     this.player = { x: room.start.x, z: room.start.z };
     this.pos0 = { ...this.player };
@@ -123,6 +129,10 @@ export class StoreWorld {
     world.createCollider(RAPIER.ColliderDesc.capsule(half, PLAYER.radius).setFriction(0.2), this.playerBody);
 
     for (let i = 0; i < count; i++) {
+      if (options.away?.(i)) {
+        this.state[i] = AWAY;
+        continue;
+      }
       const ring = this.dormant ? this.ringFor(i, OUT) : LIVE;
       if (ring !== OUT) this.enter(i, ring, options.asleep);
     }
@@ -300,8 +310,8 @@ export class StoreWorld {
         }
       }
     } else {
-      p.x += this.wish.x * PLAYER.speed * dt;
-      p.z += this.wish.z * PLAYER.speed * dt;
+      p.x += this.wish.x * this.speed * dt;
+      p.z += this.wish.z * this.speed * dt;
     }
     // A round player against upright boxes. Slides along whatever it runs into.
     for (const f of this.room.fixtures) {

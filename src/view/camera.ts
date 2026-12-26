@@ -1,7 +1,7 @@
 // Where the camera goes when it is not simply on the player's shoulders: the sorting view, the swing
 // in and out of it, and the look down at a heap. Numbers in, numbers out.
-import { PLAYER, SHELF, TILT, VIEW } from '../config.ts';
-import { SLOTS } from '../sim/shelf.ts';
+import { PLAYER, SHELF, TILT, VIEW, type Section } from '../config.ts';
+import { toWorld } from '../sim/shelf.ts';
 import { STRIDE } from '../sim/stock.ts';
 
 export interface Pose {
@@ -18,19 +18,21 @@ export const eyePose = (player: { x: number; z: number }, yaw: number, pitch: nu
 
 /**
  * Square on to the shelf, as close as fits every slot into the screen. `top` and `bottom` are the
- * shares of the screen's height that the buttons and the basket cover.
+ * shares of the screen's height that the buttons and the basket cover, and `side` the share of its
+ * width that is kept clear on each side.
  */
-export function sortingPose(aspect: number, top: number, bottom: number): Pose {
+export function sortingPose(section: Section, aspect: number, top: number, bottom: number, side = 0): Pose {
   const fov = aspect > 1 ? 40 : 60;
   const tan = Math.tan((fov * Math.PI) / 360);
   const pitch = -0.14;
-  const low = SHELF.board - 0.1;
-  const high = SHELF.board + 0.33;
-  const width = SLOTS * SHELF.slotWidth + 0.08;
-  const back = Math.max(width / (2 * tan * aspect), (high - low) / (2 * tan * (1 - top - bottom)));
+  const low = SHELF.boards[1] - 0.11;
+  const high = SHELF.boards[0] + 0.32;
+  const width = SHELF.width + 0.06;
+  const back = Math.max(width / (2 * tan * aspect * (1 - 2 * side)), (high - low) / (2 * tan * (1 - top - bottom)));
   // Slides the view down so the shelf sits in the part of the screen that is not covered.
   const middle = (low + high) / 2 - (bottom - top) * back * tan;
-  return { x: SHELF.x, y: middle - back * Math.sin(pitch), z: SHELF.front + back * Math.cos(pitch), yaw: 0, pitch, fov };
+  const [x, y, z] = toWorld(section, [0, middle - back * Math.sin(pitch), back * Math.cos(pitch)]);
+  return { x, y, z, yaw: section.yaw, pitch, fov };
 }
 
 /** Part way from one pose to another, turning the short way round. */

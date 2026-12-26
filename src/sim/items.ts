@@ -1,7 +1,7 @@
 // What is on the floor. Shapes, sizes and the mix, which copies the full store in docs/DESIGN.md
 // so the draw calls and collider types here are the ones the real game will have.
 
-import { SHELF, type Layout } from '../config.ts';
+import { SECTIONS, type Layout } from '../config.ts';
 
 export type Shape =
   | { kind: 'box'; x: number; y: number; z: number }
@@ -37,14 +37,26 @@ export const VARIETIES: Variety[] = KINDS.flatMap((kind) =>
   Array.from({ length: kind.varieties }, (_, index) => ({ kind, index })),
 );
 
-/** All invented. The other kinds get theirs when they get shelves. */
-const BAR_NAMES = [
-  'Rumbler', 'Crumbolt', 'Big Slab', 'Wobblox', 'Faultline', 'Nougatron', 'Caramagma', 'Thudge', 'Epicenter', 'Kaboomel',
-];
+/** All invented. The spheres get theirs when they get jars. */
+const NAMES: Record<string, string[]> = {
+  bar: ['Rumbler', 'Crumbolt', 'Big Slab', 'Wobblox', 'Faultline', 'Nougatron', 'Caramagma', 'Thudge', 'Epicenter', 'Kaboomel'],
+  gum: ['Chewdoo', 'Snapjaw', 'Blubble', 'Blort', 'Jawquake', 'Stretchum', 'Chomplet', 'Mintshock'],
+  gummies: ['Wobblins', 'Gloopers', 'Squidgems', 'Quiverlings', 'Blobsters', 'Tremblers', 'Squishkin', 'Gelatoads'],
+  taffy: ['Tugalong', 'Longpull', 'Dawdle', 'Twistle', 'Saltquake', 'Drawl', 'Taffeta', 'Lingerlong', 'Chewster', 'Pullover'],
+};
 export const varietyName = (v: number) => {
   const { kind, index } = VARIETIES[v];
-  return kind.id === 'bar' ? BAR_NAMES[index] : `${kind.name} ${index + 1}`;
+  return NAMES[kind.id]?.[index] ?? `${kind.name} ${index + 1}`;
 };
+
+/** The section a variety is shelved in, or -1. */
+export const sectionOf = (v: number) => SECTIONS.findIndex((s) => s.kind === VARIETIES[v].kind.id);
+/** Pieces of a variety in the store: exactly what its slot holds. */
+export const stockOf = (v: number) => {
+  const s = SECTIONS[sectionOf(v)];
+  return s ? s.across * s.high * s.deep : 0;
+};
+export const STORE_COUNT = VARIETIES.reduce((sum, _, v) => sum + stockOf(v), 0);
 
 /** The colour of a sphere, 0 to 4. The two sphere candies share their five colours. */
 export const sphereColour = (v: number) => VARIETIES[v].index % 5;
@@ -72,7 +84,7 @@ export function rng(seed: number): () => number {
 
 /** Which variety each item is: an index into VARIETIES. Fixed by the load, so nothing has to be sent. */
 export function varietiesFor(count: number, layout: Layout = 'heaps'): Uint8Array {
-  if (layout === 'bars') return shuffled(Array.from({ length: count }, (_, i) => SHELF.varieties[i % SHELF.varieties.length]), count);
+  if (layout === 'store') return shuffled(VARIETIES.flatMap((_, v) => new Array<number>(stockOf(v)).fill(v)), count);
   const total = KINDS.reduce((sum, k) => sum + k.weight, 0);
   const out: number[] = [];
   let first = 0;

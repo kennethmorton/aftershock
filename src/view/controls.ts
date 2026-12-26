@@ -58,7 +58,7 @@ export class Controls {
       if (document.pointerLockElement === element) this.look(e.movementX, e.movementY, VIEW.lookSpeedMouse);
     });
     window.addEventListener('keydown', (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLTextAreaElement) return;
       this.keys.add(e.code);
       if (!e.repeat && !this.locked) this.onKey(e.code);
     });

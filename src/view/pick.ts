@@ -52,27 +52,32 @@ export function cast(poses: Float32Array, varieties: Uint8Array, from: Vec, dir:
 /**
  * The item a tap meant: the one under it, or else the nearest on screen within `slack`, which is how
  * far off a tap may be as a tangent. Something buried is never picked over what is lying on it.
+ *
+ * With `wanted`, a piece the player is after beats one they are not, even if the tap was a little off.
  */
-export function pick(poses: Float32Array, varieties: Uint8Array, from: Vec, dir: Vec, reach: number, slack: number): number {
-  const direct = cast(poses, varieties, from, dir, reach);
-  if (direct.item >= 0) return direct.item;
-  let best = -1;
-  let off = slack;
+export function pick(
+  poses: Float32Array, varieties: Uint8Array, from: Vec, dir: Vec, reach: number, slack: number,
+  wanted?: (variety: number) => boolean,
+): number {
+  const direct = cast(poses, varieties, from, dir, reach).item;
+  if (direct >= 0 && (!wanted || wanted(varieties[direct]))) return direct;
+  const close: { item: number; off: number }[] = [];
   for (let i = 0; i < varieties.length; i++) {
+    if (wanted && !wanted(varieties[i])) continue;
     const o = i * STRIDE;
     const x = poses[o] - from[0], y = poses[o + 1] - from[1], z = poses[o + 2] - from[2];
     const along = x * dir[0] + y * dir[1] + z * dir[2];
     if (along <= 0.1 || along > reach) continue;
-    const tangent = Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along)) / along;
-    if (tangent < off) {
-      off = tangent;
-      best = i;
-    }
+    const off = Math.sqrt(Math.max(0, x * x + y * y + z * z - along * along)) / along;
+    if (off < slack) close.push({ item: i, off });
   }
-  if (best < 0) return -1;
-  const o = best * STRIDE;
-  const to: Vec = [poses[o] - from[0], poses[o + 1] - from[1], poses[o + 2] - from[2]];
-  const length = Math.hypot(...to);
-  const seen = cast(poses, varieties, from, [to[0] / length, to[1] / length, to[2] / length], reach).item;
-  return seen >= 0 ? seen : best;
+  close.sort((a, b) => a.off - b.off);
+  for (const { item } of close.slice(0, 12)) {
+    const o = item * STRIDE;
+    const to: Vec = [poses[o] - from[0], poses[o + 1] - from[1], poses[o + 2] - from[2]];
+    const length = Math.hypot(...to);
+    const seen = cast(poses, varieties, from, [to[0] / length, to[1] / length, to[2] / length], reach).item;
+    if (seen >= 0 && (!wanted || wanted(varieties[seen]))) return seen;
+  }
+  return direct;
 }

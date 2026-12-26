@@ -1,6 +1,7 @@
 // Where everything is lying. An item is seven floats: x y z, then a quaternion x y z w.
-import { BARS, BARS_ROOM, HEAP, SHELF, type Layout } from '../config.ts';
+import { HEAP, REGISTER, SECTIONS, STORE, WRECK, type Layout } from '../config.ts';
 import { rng } from './items.ts';
+import { toLocal } from './shelf.ts';
 
 export const STRIDE = 7;
 
@@ -18,7 +19,7 @@ export function heapCentres(heaps: number): [number, number][] {
 
 /** Items hung in the air above where they should land, for scripts/bake.ts to drop. */
 export function hang(count: number, layout: Layout): Float32Array {
-  if (layout === 'bars') return hangBars(count);
+  if (layout === 'store') return hangStore(count);
   const random = rng(count * 31 + (layout === 'pile' ? 7 : 0));
   const out = new Float32Array(count * STRIDE);
   const centres = layout === 'pile' ? [[0, 0]] : heapCentres(Math.ceil(count / HEAP.size));
@@ -53,34 +54,51 @@ function tumble(random: () => number, out: Float32Array, o: number) {
   out[o + 3] = Math.sqrt(u) * Math.cos(b);
 }
 
-/** A few heaps, and the rest strewn about, clear of the furniture and the spot in front of the shelf. */
-function hangBars(count: number): Float32Array {
+/** Whether a circle on the store's floor is clear of the furniture, and of where people need to stand. */
+function clear(x: number, z: number, r: number): boolean {
+  const { halfX, halfZ, fixtures, start } = STORE;
+  if (Math.abs(x) > halfX - r || Math.abs(z) > halfZ - r || Math.hypot(x - start.x, z - start.z) < r + 0.4) return false;
+  if (Math.abs(x - REGISTER.x) < REGISTER.halfX + r && z > REGISTER.z - REGISTER.halfZ - 0.9 - r) return false;
+  if (fixtures.some((f) => Math.hypot(Math.max(0, Math.abs(x - f.x) - f.halfX), Math.max(0, Math.abs(z - f.z) - f.halfZ)) < r)) return false;
+  return !SECTIONS.some((s) => {
+    const [across, out] = toLocal(s, x, z);
+    return Math.abs(across) < 0.9 + r && out < 0.9 + r;
+  });
+}
+
+/** Heaps of a bit of everything all over the store, and the rest strewn between them. */
+function hangStore(count: number): Float32Array {
   const random = rng(count * 31 + 3);
   const out = new Float32Array(count * STRIDE);
-  const { halfX, halfZ, fixtures, start } = BARS_ROOM;
-  const heaped = BARS.heaps.length * BARS.perHeap;
+  const places: [number, number][] = [];
+  for (let x = -7.8; x <= 8; x += WRECK.spacing) {
+    for (let z = -4.9; z <= 5.2; z += WRECK.spacing) {
+      const at: [number, number] = [x + (random() - 0.5) * 0.4, z + (random() - 0.5) * 0.4];
+      if (clear(...at, 0.62)) places.push(at);
+    }
+  }
+  if (places.length < WRECK.heaps) throw new Error(`Only ${places.length} heaps fit in the store`);
+  // Leaves out a random few, so there are gaps to walk through.
+  const heaps = places.map((at) => ({ at, order: random() })).sort((a, b) => a.order - b.order).slice(0, WRECK.heaps).map((h) => h.at);
   const strewn: [number, number][] = [];
   for (let i = 0; i < count; i++) {
     const o = i * STRIDE;
-    if (i < heaped) {
-      const [cx, cz] = BARS.heaps[Math.floor(i / BARS.perHeap)];
-      const n = i % BARS.perHeap;
-      out[o] = cx + ((n % 3) - 1) * 0.16 + (random() - 0.5) * 0.01;
-      out[o + 1] = 0.12 + Math.floor(n / 9) * 0.15;
-      out[o + 2] = cz + ((Math.floor(n / 3) % 3) - 1) * 0.16 + (random() - 0.5) * 0.01;
+    const heap = heaps[Math.floor(i / WRECK.perHeap)];
+    if (heap) {
+      const n = i % WRECK.perHeap;
+      out[o] = heap[0] + ((n % 4) - 1.5) * 0.15 + (random() - 0.5) * 0.01;
+      out[o + 1] = 0.12 + Math.floor(n / 16) * 0.15;
+      out[o + 2] = heap[1] + ((Math.floor(n / 4) % 4) - 1.5) * 0.15 + (random() - 0.5) * 0.01;
     } else {
       let x = 0;
       let z = 0;
-      const bad = () =>
-        fixtures.some((f) => Math.abs(x - f.x) < f.halfX + 0.15 && Math.abs(z - f.z) < f.halfZ + 0.15)
-        || (Math.abs(x - SHELF.x) < 1 && z < SHELF.front + 0.9)
-        || Math.hypot(x - start.x, z - start.z) < 0.5
-        || BARS.heaps.some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 0.4)
-        || strewn.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 0.2);
       do {
-        x = (random() * 2 - 1) * (halfX - 0.2);
-        z = (random() * 2 - 1) * (halfZ - 0.2);
-      } while (bad());
+        x = (random() * 2 - 1) * STORE.halfX;
+        z = (random() * 2 - 1) * STORE.halfZ;
+      } while (
+        !clear(x, z, 0.12) || heaps.some(([hx, hz]) => Math.hypot(x - hx, z - hz) < 0.5)
+        || strewn.some(([sx, sz]) => Math.hypot(x - sx, z - sz) < 0.18)
+      );
       strewn.push([x, z]);
       out[o] = x;
       out[o + 1] = 0.15;

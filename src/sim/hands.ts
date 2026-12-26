@@ -1,8 +1,8 @@
 // Picking up, putting down, and the powers that move things. All scripted motion: an item leaves
 // physics, follows a path, and goes back to physics or into the basket at the end. No DOM in here.
-import { HANDS, PHYSICS, POWERS, SHELF } from '../config.ts';
-import { VARIETIES, extents, rng, sphereColour } from './items.ts';
-import { FACING, PER_SLOT, SLOTS, spot } from './shelf.ts';
+import { HANDS, POWERS, SECTIONS, SHELF } from '../config.ts';
+import { VARIETIES, extents, rng, sectionOf, sphereColour, stockOf } from './items.ts';
+import { facing, spot } from './shelf.ts';
 import { STRIDE } from './stock.ts';
 import type { StoreWorld } from './world.ts';
 
@@ -14,12 +14,13 @@ interface Script {
   /** Writes where the item is into `p`, STRIDE floats. */
   move(age: number, p: Float32Array): void;
   end(): void;
-  /** Can be snatched out of the air. */
-  loose: boolean;
 }
 
 /** Where held items are kept: out of sight, and past where the camera can see. */
 const NOWHERE = -100;
+/** Where an item is, as far as a save is concerned. Anything else is lying about. */
+export const HELD = 1;
+export const SHELVED = 2;
 const ease = (u: number) => u * u * (3 - 2 * u);
 /** The nth of a round patch of points, each about `gap` from its neighbours. */
 const patch = (n: number, gap: number): [number, number] => {
@@ -30,13 +31,15 @@ const patch = (n: number, gap: number): [number, number] => {
 export class Hands {
   /** Item numbers, oldest first. */
   readonly basket: number[] = [];
+  /** Items the basket holds. */
+  capacity: number;
   /** Set when `basket` has changed since somebody last cleared it. */
   basketChanged = false;
   /** Pieces that have landed on the shelf since somebody last emptied this. */
   placed: { slot: number; count: number }[] = [];
-  /** How many each slot has been given, and how many have arrived. */
-  private shelf = new Array<number>(SLOTS).fill(0);
-  private landed = new Array<number>(SLOTS).fill(0);
+  /** How many each slot has been given, and how many have arrived. A slot goes by its variety's number. */
+  private shelf = VARIETIES.map(() => 0);
+  private landed = VARIETIES.map(() => 0);
   private world: StoreWorld;
   private varieties: Uint8Array;
   private scripts = new Map<number, Script>();
@@ -46,11 +49,12 @@ export class Hands {
 
   constructor(world: StoreWorld, varieties: Uint8Array) {
     this.world = world;
+    this.capacity = world.room.capacity;
     this.varieties = varieties;
   }
 
   get room() {
-    return this.world.room.capacity - this.basket.length - this.incoming;
+    return this.capacity - this.basket.length - this.incoming;
   }
 
   /** Call once before every world.step(). */
@@ -69,8 +73,7 @@ export class Hands {
   }
 
   grab(item: number): boolean {
-    const flying = this.scripts.get(item);
-    if (this.room <= 0 || (flying ? !flying.loose : !this.world.lying(item))) return false;
+    if (this.room <= 0 || !this.world.lying(item)) return false;
     this.fetch(item, 0);
     return true;
   }
@@ -86,42 +89,61 @@ export class Hands {
   }
 
   /**
-   * Puts a held item on the shelf, starting from wherever the player's finger had it. Only its own
-   * slot takes it. The page turns wrong ones away itself, so it can do it on the spot.
+   * Puts a held item on its shelf, setting off from wherever the player's finger had it. Every variety
+   * has one slot, so there is nothing to choose here: the page turns wrong ones away itself.
    */
-  shelve(item: number, slot: number, [x, y, z]: [number, number, number]): boolean {
+  shelve(item: number, [x, y, z]: [number, number, number]): boolean {
     const at = this.basket.indexOf(item);
-    if (at < 0 || SHELF.varieties[slot] !== this.varieties[item] || this.shelf[slot] >= PER_SLOT) return false;
+    const variety = this.varieties[item];
+    if (at < 0 || this.shelf[variety] >= stockOf(variety)) return false;
     this.basket.splice(at, 1);
     this.basketChanged = true;
-    const [tx, ty, tz] = spot(slot, this.shelf[slot]++);
+    const { yaw } = SECTIONS[sectionOf(variety)];
+    const [tx, ty, tz] = spot(variety, this.shelf[variety]++);
+    const turned = facing(variety);
     const p = this.pose(item);
-    p.set([x, y, z, ...FACING]);
+    p.set([x, y, z, ...turned]);
     this.world.touch(item);
     // Swings over to just in front of its place, then goes in with a push.
     const over = SHELF.placeSteps * 0.7;
     this.scripts.set(item, {
-      item, age: 0, life: SHELF.placeSteps, loose: false,
+      item, age: 0, life: SHELF.placeSteps,
       move: (age, out) => {
         const u = ease(Math.min(1, age / over));
-        const push = Math.max(0, (age - over) / (SHELF.placeSteps - over)) ** 2;
-        out[0] = x + (tx - x) * u;
-        out[1] = y + (ty + 0.012 * (1 - push) - y) * u + Math.sin(u * Math.PI) * 0.04;
-        out[2] = z + (tz + 0.11 * (1 - push) - z) * u;
+        const left = 1 - Math.max(0, (age - over) / (SHELF.placeSteps - over)) ** 2;
+        out[0] = x + (tx + Math.sin(yaw) * 0.11 * left - x) * u;
+        out[1] = y + (ty + 0.012 * left - y) * u + Math.sin(u * Math.PI) * 0.04;
+        out[2] = z + (tz + Math.cos(yaw) * 0.11 * left - z) * u;
       },
       end: () => {
-        p.set([tx, ty, tz, ...FACING]);
+        p.set([tx, ty, tz, ...turned]);
         this.world.touch(item);
-        this.placed.push({ slot, count: ++this.landed[slot] });
+        this.placed.push({ slot: variety, count: ++this.landed[variety] });
       },
     });
     return true;
   }
 
-  /** Empties the whole basket onto a place. */
-  tip(x: number, z: number): number {
+  /** Picks up from a save: which items are held and which are on the shelves. The world must agree. */
+  restore(where: Uint8Array) {
+    where.forEach((place, item) => {
+      if (place === HELD) {
+        this.basket.push(item);
+        this.pose(item)[1] = NOWHERE;
+      } else if (place === SHELVED) {
+        const variety = this.varieties[item];
+        this.pose(item).set([...spot(variety, this.shelf[variety]++), ...facing(variety)]);
+      }
+    });
+    this.landed = [...this.shelf];
+    this.basketChanged = true;
+  }
+
+  /** Tips the basket out onto a place, or only some of what is in it. */
+  tip(x: number, z: number, only?: number[]): number {
     const near = new Nearby(this.world, x, z, 1);
-    const items = this.basket.splice(0);
+    const items = this.basket.filter((item) => !only || only.includes(item));
+    for (const item of items) this.basket.splice(this.basket.indexOf(item), 1);
     this.basketChanged = true;
     items.forEach((item, n) => {
       const [dx, dz] = patch(n, 0.13);
@@ -148,44 +170,17 @@ export class Hands {
     return taken.length;
   }
 
-  /** Lifts everything but the target out of a circle, holds it up, then lowers it. */
-  levitate(target: number | null, x: number, z: number): number {
-    const { world } = this;
-    const { radius, seconds, height } = POWERS.levitate;
-    const near = new Nearby(world, x, z, radius);
-    const items = near.items.filter((i) => this.varieties[i] !== target);
-    if (!items.length) return 0;
-    const hz = PHYSICS.hz;
-    const up = 0.7 * hz;
-    const down = 0.8 * hz;
-    const life = seconds * hz;
-    for (const item of items) {
-      const from = this.pose(item).slice();
-      const dx = from[0] - x;
-      const dz = from[2] - z;
-      const beat = this.random() * 6.28;
-      world.take(item);
-      this.scripts.set(item, {
-        item, age: 0, loose: true,
-        // Let go from the bottom up, a few at a time.
-        life: life + Math.round(from[1] * 60 + this.random() * 6),
-        move: (age, p) => {
-          const lift = age < up ? ease(age / up) : age > life - down ? ease(Math.max(0, (life - age) / down)) : 1;
-          // The heap keeps its shape but swells a little, so nothing overlaps when it is let go.
-          const swell = 1 + 0.25 * Math.min(1, age / up);
-          const turn = 0.25 * (age / hz);
-          const c = Math.cos(turn);
-          const s = Math.sin(turn);
-          [p[0], p[2]] = this.inside(x + (dx * c + dz * s) * swell, z + (dz * c - dx * s) * swell);
-          p[1] = from[1] * swell * (1 + lift) + 0.12 * Math.min(1, age / up) + lift * height
-            + Math.sin(age * 0.06 + beat) * 0.03 * lift;
-          spin(from, turn, p);
-        },
-        end: () => world.giveBack(item),
-      });
-    }
-    world.stir(x, z, radius + 0.1, seconds + 2);
-    return items.length;
+  /** Grabs whatever is nearest to where the player is looking, target or not. Returns how many. */
+  magnet(x: number, z: number): number {
+    const { player, transforms: t } = this.world;
+    const { radius, most } = POWERS.magnet;
+    const near = new Nearby(this.world, player.x, player.z, radius);
+    // Off the top first, so a heap is skimmed and not hollowed out.
+    const far = (i: number) => Math.hypot(t[i * STRIDE] - x, t[i * STRIDE + 2] - z) - t[i * STRIDE + 1] * 3;
+    const taken = near.items.map((item) => ({ item, d: far(item) })).sort((a, b) => a.d - b.d)
+      .slice(0, Math.min(most, Math.max(0, this.room)));
+    taken.forEach(({ item }, n) => this.fetch(item, n, HANDS.grabSteps + 4));
+    return taken.length;
   }
 
   /** Sorts the spheres in a circle into five patches, one per colour, on the player's side of it. */
@@ -288,7 +283,7 @@ export class Hands {
     steps: number, delay: number, arc: number, done: () => void,
   ) {
     this.scripts.set(item, {
-      item, age: -delay, life: steps, loose: false,
+      item, age: -delay, life: steps,
       move: (age, p) => {
         const u = ease(age / steps);
         const [x, y, z] = to();

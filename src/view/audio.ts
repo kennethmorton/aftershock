@@ -72,6 +72,7 @@ export const sounds = {
   },
   lift: () => knock(1900, 0.35),
   row: () => [5, 7, 9].forEach((n, i) => tone(note(n), note(n), 0.4, 0.13, 'triangle', 0.06 + i * 0.075)),
+  section: () => [5, 7, 8, 10, 8, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.6, 0.14, 'triangle', 0.1 + i * 0.1)),
   slot: () => [5, 7, 8, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.55, 0.14, 'triangle', 0.06 + i * 0.085)),
   finished: () => [0, 2, 3, 5, 7, 8, 10, 10, 12, 15].forEach((n, i) => tone(note(n), note(n), 0.7, 0.14, 'triangle', 0.3 + i * 0.12)),
   wrong() {
@@ -84,7 +85,14 @@ export const sounds = {
   put: () => tone(240, 90, 0.12, 0.3, 'triangle'),
   refuse: () => tone(170, 120, 0.16, 0.14, 'square'),
   reveal: () => [0, 1, 2].forEach((n) => tone(660 * 1.26 ** n, 670 * 1.26 ** n, 0.35, 0.09, 'sine', n * 0.07)),
-  levitate: () => tone(90, 420, 0.8, 0.2, 'triangle'),
+  magnet: () => {
+    tone(70, 190, 0.5, 0.3, 'triangle');
+    [0, 1, 2, 3, 4, 5].forEach((n) => knock(700 + n * 130, 0.5, 0.18 + n * 0.05));
+  },
+  buy: () => {
+    knock(2600, 0.6);
+    [7, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.3, 0.13, 'triangle', i * 0.07));
+  },
   summon: () => tone(1100, 180, 0.45, 0.13),
   split: () => [0, 1, 2, 3, 4].forEach((n) => tone(380 + n * 110, 360 + n * 110, 0.14, 0.12, 'triangle', n * 0.08)),
 };

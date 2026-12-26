@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { COUNTS, LAYOUTS, LAYOUT_NAMES, SOAK, VIEW } from './config.ts';
 import { Play } from './Play.tsx';
 import { Engine, budget, isPhone, walkSeconds } from './engine.ts';
-import { Menu, Sort } from './Sort.tsx';
+import { Menu, Store } from './Store.tsx';
+import { copyText } from './copy.ts';
 import { COLUMNS, asMarkdown, inOrder, type Measured, type Row } from './results.ts';
 import type { Stick } from './view/controls.ts';
 
@@ -39,6 +40,7 @@ function Hud({ engine }: { engine: Engine }) {
   const [stats, setStats] = useState(false);
   const { job, load, readout: r } = state;
   const { playing } = engine;
+  const walking = playing && state.docked === null && !state.choosing && state.finished === null && !state.shopping && !state.loading;
 
   // The table opens by itself when a run ends with something in it.
   const wasRunning = useRef(false);
@@ -66,7 +68,7 @@ function Hud({ engine }: { engine: Engine }) {
       </dl>}
 
       <Joystick engine={engine} />
-      {!job && !state.loading && (playing ? <Sort engine={engine} /> : <Play engine={engine} showPowers={!open} />)}
+      {!job && !state.loading && (playing ? <Store engine={engine} /> : <Play engine={engine} showPowers={!open} />)}
 
       {job ? (
         <div className="job" role="status">
@@ -125,19 +127,19 @@ function Hud({ engine }: { engine: Engine }) {
               {(state.rows.length > 0 || state.soak.length > 0) && (
                 <button onClick={() => setShowResults(true)}>Results</button>
               )}
-              <button onClick={() => { setOpen(false); engine.startGame(); }}>Back to the candy store</button>
+              <button onClick={() => { setOpen(false); engine.backToStore(); }}>Back to the candy store</button>
             </div>
           )}
         </div>
       )}
 
       {job && state.mayDoze && <p className="hint">Tap the screen now and then, or the phone will go to sleep.</p>}
-      {state.loading && !job && <p className="toast" role="status">Wrecking the store…</p>}
+      {state.loading && !job && <p className="toast" role="status">{playing ? 'Opening the store…' : 'Wrecking the store…'}</p>}
       {state.notice && (
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
-      {!isPhone && playing && !state.docked && !state.done && !state.loading && (
-        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into the shelf to sort.</p>
+      {!isPhone && walking && (
+        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. F is the magnet, Q drops strays, E spends coins at the register.</p>
       )}
       {!isPhone && !playing && !job && !showResults && (
         <p className="hint keys">
@@ -145,7 +147,7 @@ function Hud({ engine }: { engine: Engine }) {
           T targets what you are looking at. 1 to 4 are powers.
         </p>
       )}
-      {!state.docked && !state.done && <p className="sideways">Turn the phone sideways. Hunting takes two thumbs.</p>}
+      {(!playing || walking) && <p className="sideways">Turn the phone sideways. Hunting takes two thumbs.</p>}
       {showResults && !job && <Results engine={engine} onClose={() => setShowResults(false)} />}
     </div>
   );
@@ -241,21 +243,4 @@ function Results({ engine, onClose }: { engine: Engine; onClose: () => void }) {
       </div>
     </section>
   );
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Plain http on a local address has no clipboard API. The old way still works there.
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.cssText = 'position:fixed;opacity:0';
-    document.body.append(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  }
 }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SHELF, TILT } from '../src/config.ts';
-import { SLOTS } from '../src/sim/shelf.ts';
+import { SECTIONS, SHELF, TILT } from '../src/config.ts';
 import { STRIDE } from '../src/sim/stock.ts';
 import { AutoTilt, between, sortingPose } from '../src/view/camera.ts';
 
@@ -17,15 +16,17 @@ function project(pose: ReturnType<typeof sortingPose>, aspect: number, x: number
 }
 
 test('the whole shelf fits between the buttons and the basket, on any screen', () => {
-  const half = (SLOTS * SHELF.slotWidth) / 2;
+  const half = SHELF.width / 2;
+  const section = SECTIONS[0];
   for (const [w, h] of [[844, 390], [750, 342], [667, 320], [390, 664], [1280, 720], [2560, 1080]]) {
-    const top = 50 / h;
+    const top = 10 / h;
     const bottom = 100 / h;
-    const pose = sortingPose(w / h, top, bottom);
+    const side = w > h ? 152 / w : 0;
+    const pose = sortingPose(section, w / h, top, bottom, side);
     for (const x of [-half, half]) {
-      for (const y of [SHELF.board - 0.09, SHELF.board + 0.3]) {
-        const [sx, sy] = project(pose, w / h, SHELF.x + x, y, SHELF.front);
-        assert.ok(Math.abs(sx) <= 1, `${w}x${h}: ${sx} across`);
+      for (const y of [SHELF.boards[1] - 0.09, SHELF.boards[0] + 0.3]) {
+        const [sx, sy] = project(pose, w / h, section.x + x, y, section.z);
+        assert.ok(Math.abs(sx) <= 1 - 2 * side + 0.02, `${w}x${h}: ${sx} across`);
         assert.ok(sy < 1 - 2 * top + 0.04 && sy > -1 + 2 * bottom - 0.04, `${w}x${h}: ${sy} up`);
       }
     }

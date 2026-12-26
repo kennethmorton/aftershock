@@ -1,12 +1,15 @@
 // Ties the worker, the picture and the thumbs together, and runs the benchmark and the soak.
 // React reads `state` and calls the public methods. Nothing per-frame goes through React.
 import {
-  BARS, BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, SHELF, SOAK, TILT, VIEW, WALK, roomFor,
-  type Layout, type Power,
+  BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, REGISTER, SECTIONS, SHELF, SOAK, TILT, VIEW, WALK,
+  roomFor, type Layout, type Power, type Upgrade,
 } from './config.ts';
+import {
+  HELD, SHELVED, allDone, buy, canBuy, fromCode, isDone, keep, kept, newGame, pay, toCode, valueOf, type Progress, type Saved,
+} from './game.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
-import { varietiesFor, varietyName } from './sim/items.ts';
-import { PER_SLOT, ROW, SLOTS, slotAt, slotX } from './sim/shelf.ts';
+import { STORE_COUNT, sectionOf, varietiesFor, varietyName } from './sim/items.ts';
+import { rowOf, slotAt, slotPlace, toLocal } from './sim/shelf.ts';
 import type { FromWorker, Load, StepMessage, ToWorker } from './sim/protocol.ts';
 import { STRIDE } from './sim/stock.ts';
 import { spawnWorker } from './sim/spawn.ts';
@@ -55,24 +58,31 @@ export interface EngineState {
   /** A few words that go away by themselves. */
   hint: string | null;
   // The game
-  /** The basket, one place each, so a bar stays under the thumb that is reaching for it. */
+  game: Progress;
+  /** The basket, one place each, so a piece stays under the thumb that is reaching for it. */
   cells: (number | null)[];
-  /** The held bar that the next tap on a slot will place. */
+  /** The held piece that the next tap on a slot will place. */
   chosen: number | null;
-  /** Held bars that are out of the basket for the moment: on a finger, or in the air. */
+  /** Held pieces that are out of the basket for the moment: on a finger, or in the air. */
   out: number[];
-  /** At the shelf, with the camera square on to it. */
-  docked: boolean;
-  /** Bars in each slot. */
-  shelf: number[];
-  done: { seconds: number; wrong: number } | null;
+  /** The section whose shelf the camera is square on to, or null out on the floor. */
+  docked: number | null;
+  /** Picking a section to work on. */
+  choosing: boolean;
+  /** The section that has just been finished, until the player has moved on. */
+  finished: number | null;
+  /** Near enough to the register to spend, and doing so. */
+  atRegister: boolean;
+  shopping: boolean;
+  /** This browser would not keep the game. */
+  unsaved: boolean;
 }
 
 export interface Stack {
   variety: number;
   items: number[];
 }
-const NOTHING_USED: Record<Power, number> = { reveal: 0, levitate: 0, summon: 0, split: 0 };
+const NOTHING_USED: Record<Power, number> = { reveal: 0, magnet: 0, summon: 0, split: 0 };
 
 export const isPhone = window.matchMedia('(pointer: coarse)').matches;
 export const budget = isPhone ? BUDGET.phone : BUDGET.computer;
@@ -106,17 +116,23 @@ export class Engine {
   private tilt = new AutoTilt();
   /** 0 is on the player's shoulders, 1 is square on to the shelf. */
   private swing = 0;
+  /** The shelf the camera is on its way to or from. */
+  private sorting = 0;
   /** The way the player will face on leaving the shelf. */
   private wayBack = 0;
   /** Off after leaving the shelf, until the player has walked away from it. */
   private canDock = true;
   private wasCaptured = false;
   private leaving = 0;
+  /** Time played since the last save was read. */
   private playedMs = 0;
-  private wrong = 0;
-  /** Where each held bar's cell is on the screen. */
-  private cellAt = new Map<number, [number, number]>();
-  /** Bars the worker has been asked to put on the shelf, still shown where they were let go. */
+  /** HELD, SHELVED or neither for every piece: what a save needs to know. */
+  private where: Uint8Array = new Uint8Array(0);
+  /** Something the player did may still be in the air until this time. */
+  private busyUntil = 0;
+  /** The register has been mentioned since the last purchase. */
+  private told = false;
+  /** Pieces the worker has been asked to put on the shelf, still shown where they were let go. */
   private sent = new Set<number>();
   private wakeLock: { release(): Promise<void> } | null = null;
 
@@ -125,12 +141,12 @@ export class Engine {
     this.view = new StoreView(canvas);
     this.controls = new Controls(canvas);
     this.state = {
-      load: BARS_LOAD,
+      load: STORE_LOAD,
       loading: true,
       readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
       job: null, mayDoze: false, rows: loadRows(), soak: [], soakLoad: null, notice: null,
       basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, sound: true, hint: null,
-      ...emptyShelf(BARS_LOAD.layout),
+      ...emptyHands(STORE_LOAD.layout, newGame()), game: newGame(), unsaved: false,
     };
     this.controls.onTap = this.tap;
     this.controls.onPut = this.putNext;
@@ -140,11 +156,12 @@ export class Engine {
     this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
     window.addEventListener('resize', this.resize);
     document.addEventListener('visibilitychange', this.visibility);
+    window.addEventListener('pagehide', () => this.save());
     for (const event of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(event, unlock, { passive: true });
     // Wrappers and labels are painted once, so the lettering has to be here first. But not for ever.
     const font = "'Barlow Condensed'";
     const fonts = Promise.all([document.fonts.load(`700 46px ${font}`), document.fonts.load(`500 36px ${font}`)]).catch(() => {});
-    void Promise.race([fonts, new Promise((done) => setTimeout(done, 2000))]).then(() => this.pick({}));
+    void Promise.race([fonts, new Promise((done) => setTimeout(done, 2000))]).then(() => this.openStore(kept()));
     requestAnimationFrame(this.frame);
     setInterval(this.refresh, 400);
   }
@@ -163,24 +180,31 @@ export class Engine {
 
   // Loading
 
-  load(change: Partial<Load>): Promise<void> {
+  load(change: Partial<Load>, saved: Saved | null = null): Promise<void> {
     const load = { ...this.state.load, ...change };
-    this.set({ load, loading: true, basket: [], inHand: null, ready: NOTHING_USED, ...emptyShelf(load.layout) });
+    const game = saved?.progress ?? newGame();
+    this.set({
+      load, loading: true, game, basket: [], inHand: null, target: null, ready: NOTHING_USED, ...emptyHands(load.layout, game),
+    });
     this.varieties = varietiesFor(load.count, load.layout);
     this.controls.still = false;
     this.swing = 0;
     this.playedMs = 0;
-    this.wrong = 0;
+    this.told = false;
+    this.where = saved ? saved.where.slice() : new Uint8Array(load.count);
     this.canDock = true;
     this.tilt.reset();
     this.sent.clear();
-    this.cellAt.clear();
     clearTimeout(this.leaving);
     this.onLoaded?.(new Stopped('Something else was loaded.'));
     this.playback = null;
     this.last = null;
     this.walkDone = false;
-    this.send({ type: 'load', run: ++this.run, ...load });
+    const { where, poses, loose } = saved ?? {};
+    this.send({
+      type: 'load', run: ++this.run, ...load, ...this.tuning,
+      ...(where && { restore: { where, poses: poses ?? null, loose: !!loose } }),
+    });
     return new Promise((resolve, reject) => {
       this.onLoaded = (error) => {
         this.onLoaded = null;
@@ -191,9 +215,9 @@ export class Engine {
   }
 
   /** Loads because a person pressed something, so failures go on screen instead of to a caller. */
-  pick(change: Partial<Load>) {
+  pick(change: Partial<Load>, saved: Saved | null = null) {
     this.resetResolution();
-    this.load(change).catch((error: Error) => {
+    this.load(change, saved).catch((error: Error) => {
       if (!(error instanceof Stopped)) this.set({ notice: error.message });
     });
   }
@@ -203,11 +227,51 @@ export class Engine {
   }
   /** True in the game, false in the stress test. */
   get playing() {
-    return this.state.load.layout === 'bars';
+    return this.state.load.layout === 'store';
   }
-  /** The bars, from a fresh earthquake. */
-  startGame = () => this.pick(BARS_LOAD);
-  startTest = () => this.pick({ count: 3000, layout: 'heaps', dormant: isPhone });
+  /** The store, as it was left or from a fresh earthquake. */
+  private openStore(saved: Saved | null) {
+    this.pick(STORE_LOAD, saved);
+  }
+  backToStore = () => this.openStore(kept());
+  startOver = () => this.openStore(null);
+  startTest = () => {
+    this.save();
+    this.pick({ count: 3000, layout: 'heaps', dormant: isPhone });
+  };
+
+  /** What the player's upgrades come to. The stress test has its own. */
+  private get tuning() {
+    const { game } = this.state;
+    return this.playing
+      ? { speed: valueOf(game, 'speed'), capacity: valueOf(game, 'capacity') }
+      : { speed: PLAYER.speed, capacity: this.room.capacity };
+  }
+  get capacity() {
+    return this.tuning.capacity;
+  }
+
+  // Saving
+
+  /** Written after every trip to a shelf, after spending, and whenever the page is put away. */
+  save() {
+    if (!this.playing || !this.playback || this.state.loading) return;
+    const loose = !!this.last?.awake || performance.now() < this.busyUntil;
+    this.set({ game: this.clocked(), unsaved: !keep({ progress: this.clocked(), where: this.where, poses: this.playback.poses, loose }) });
+    this.playedMs = 0;
+  }
+  /** The progress with the clock brought up to date. */
+  private clocked = (): Progress => ({ ...this.state.game, seconds: this.state.game.seconds + this.playedMs / 1000 });
+
+  get code() {
+    return toCode(this.clocked(), this.where);
+  }
+  /** Returns whether the code was any good. */
+  openCode(code: string): boolean {
+    const saved = fromCode(code);
+    if (saved) this.openStore(saved);
+    return !!saved;
+  }
 
   setDormant(on: boolean) {
     this.set({ load: { ...this.state.load, dormant: on } });
@@ -232,6 +296,7 @@ export class Engine {
       this.recentSteps = [];
       this.lastWish = { x: 0, z: 0 };
       this.set({ loading: false });
+      if (this.playing) this.furnish();
       this.onLoaded?.();
     } else if (data.type === 'cast') {
       if (data.count) return;
@@ -256,11 +321,11 @@ export class Engine {
   // Hands
 
   /** Puts a few words up for a moment. */
-  private say(hint: string) {
+  private say(hint: string, good = false) {
     clearTimeout(this.hintTimer);
     this.set({ hint });
-    sounds.refuse();
-    this.hintTimer = window.setTimeout(() => this.set({ hint: null }), 2200);
+    if (!good) sounds.refuse();
+    this.hintTimer = window.setTimeout(() => this.set({ hint: null }), good ? 3500 : 2200);
   }
 
   private fill(items: number[]) {
@@ -275,7 +340,14 @@ export class Engine {
     if (items.length > had) sounds.grab(items.length);
     const { inHand, target } = this.state;
     const cells = this.state.cells.map((item) => (item !== null && items.includes(item) ? item : null));
-    if (this.playing) for (const item of items) if (!cells.includes(item)) cells[cells.indexOf(null)] = item;
+    if (this.playing) {
+      for (const item of items) {
+        if (!cells.includes(item)) cells[cells.indexOf(null)] = item;
+        if (this.where[item] !== SHELVED) this.where[item] = HELD;
+      }
+      // Gone from the basket and not to a shelf, so it was tipped out.
+      for (const item of this.state.cells) if (item !== null && !cells.includes(item) && this.where[item] === HELD) this.where[item] = 0;
+    }
     this.set({
       basket, cells,
       inHand: basket.some((s) => s.variety === inHand) ? inHand : null,
@@ -326,16 +398,19 @@ export class Engine {
     if (!this.playback) return -1;
     const ray = this.look(x, y);
     const slack = (HANDS.tapPixels / this.canvas.clientHeight) * 2 * Math.tan((VIEW.fov * Math.PI) / 360);
-    return pick(this.playback.poses, this.varieties, ray.from, ray.dir, reach, slack);
+    const { section } = this.state.game;
+    const wanted = this.playing && section !== null ? (v: number) => sectionOf(v) === section : undefined;
+    return pick(this.playback.poses, this.varieties, ray.from, ray.dir, reach, slack, wanted);
   }
 
   private tap = (x: number, y: number) => {
-    if (!this.playback || this.state.job || this.state.done) return;
-    if (this.state.docked) return this.tapShelf(x, y);
-    // Tapping the shelf with something in the basket walks up to it, if it is only a step away.
-    if (this.playing && this.held && this.nearShelf(0.9)) {
-      const at = this.onShelf(x, y);
-      if (at && slotAt(at[0], at[1]) >= 0) return this.dock(this.controls.yaw + Math.PI);
+    if (!this.playback || this.state.job || this.busy) return;
+    if (this.state.docked !== null) return this.tapShelf(x, y);
+    // Tapping a shelf with something for it in the basket walks up to it, if it is only a step away.
+    const near = this.playing ? this.nearShelf(0.9) : -1;
+    if (near >= 0 && this.heldFor(near)) {
+      const at = this.onShelf(x, y, near);
+      if (at && slotAt(near, at[0], at[1]) >= 0) return this.dock(near, this.controls.yaw + Math.PI);
     }
     if (this.state.inHand !== null) return this.putAt(x, y, this.state.inHand);
     const item = this.itemAt(x, y);
@@ -343,9 +418,10 @@ export class Engine {
       if (this.itemAt(x, y, 40) >= 0) this.say('Too far. Walk closer.');
       return;
     }
-    if (this.held >= this.room.capacity) {
-      return this.say(this.playing ? 'The basket is full. Take it to the shelf.' : 'The basket is full. Put something down.');
+    if (this.held >= this.capacity) {
+      return this.say(FULL(this.playing));
     }
+    this.busyUntil = performance.now() + 1500;
     this.send({ type: 'grab', item });
   };
 
@@ -378,6 +454,20 @@ export class Engine {
     sounds.put();
   };
 
+  /** Held pieces that are nothing to do with the section being worked on. */
+  get strays(): number[] {
+    const { cells, game } = this.state;
+    return cells.filter((c): c is number => c !== null && sectionOf(this.varieties[c]) !== game.section);
+  }
+  dropStrays = () => {
+    const only = this.strays;
+    if (!only.length || this.state.docked !== null) return;
+    const [x, , z] = this.aim();
+    this.busyUntil = performance.now() + 2500;
+    this.send({ type: 'tip', x, z, only });
+    sounds.put();
+  };
+
   setTarget(target: number) {
     this.set({ target });
   }
@@ -385,15 +475,15 @@ export class Engine {
   power(power: Power) {
     const { ready, target, cooldowns, job } = this.state;
     const now = performance.now();
-    if (job || !this.playback || now < ready[power]) return;
+    if (job || !this.playback || now < ready[power] || this.busy || this.state.docked !== null) return;
+    this.busyUntil = now + 2500;
     if (target === null && (power === 'reveal' || power === 'summon')) {
       return this.say('Pick a target first, or grab one of what you want.');
     }
-    if (power === 'summon' && this.held >= this.room.capacity) return this.say('The basket is full. Put something down.');
+    if ((power === 'summon' || power === 'magnet') && this.held >= this.capacity) return this.say(FULL(this.playing));
     const [x, , z] = this.aim();
     if (power === 'reveal') this.view.reveal(target!, now + POWERS.reveal.seconds * 1000);
     else this.send({ type: 'power', power, target, x, z });
-    if (power === 'levitate') this.view.circle(x, z, POWERS.levitate.radius, now + POWERS.levitate.seconds * 1000);
     if (power === 'split') this.view.circle(x, z, POWERS.split.radius, now + 1200);
     sounds[power]();
     if (cooldowns) this.set({ ready: { ...ready, [power]: now + POWERS[power].cooldown * 1000 } });
@@ -407,20 +497,81 @@ export class Engine {
     this.set({ sound });
   }
 
-  // Sorting
+  // The store
 
-  private dock(back: number) {
+  /** Something is over the store that has to be dealt with first. */
+  private get busy() {
+    return this.state.choosing || this.state.finished !== null;
+  }
+
+  /** Brings the shelves, the lights and the radar in line with the game. */
+  private furnish() {
+    const { game } = this.state;
+    game.shelf.forEach((count, v) => sectionOf(v) >= 0 && this.view.shelves[sectionOf(v)].label(v, count));
+    this.view.shelves.forEach((shelf, section) => shelf.lit(section === game.section));
+    this.view.radar(game.section, valueOf(game, 'radar'));
+    this.open({ choosing: game.section === null || (isDone(game, game.section) && !allDone(game)) });
+  }
+
+  /** Opens or closes the things that stop the player walking about. */
+  private open(change: Partial<Pick<EngineState, 'choosing' | 'finished'>>) {
+    this.set(change);
+    this.controls.still = this.busy || this.state.docked !== null;
+    this.controls.release();
+    if (this.controls.still && this.controls.captured) document.exitPointerLock();
+  }
+
+  chooseSection(section: number) {
+    this.set({ game: { ...this.state.game, section } });
+    this.open({ choosing: false, finished: null });
+    this.furnish();
+    this.say(`Find the ${SECTIONS[section].name.toLowerCase()}. The lit shelf is where they go.`.replace(/gum\. (.*)they go/, 'gum. $1it goes'), true);
+    this.save();
+  }
+  askSection = () => {
+    this.undock();
+    this.open({ choosing: true, finished: null });
+  };
+  /** Closes the choice without choosing, once there is a section to go back to. */
+  keepSection = () => this.open({ choosing: this.state.game.section === null, finished: null });
+
+  shop = (on = !this.state.shopping) => {
+    if (on && !this.state.atRegister) return;
+    if (on && this.controls.captured) document.exitPointerLock();
+    this.set({ shopping: on });
+  };
+
+  buy(upgrade: Upgrade) {
+    if (!canBuy(this.state.game, upgrade)) return sounds.refuse();
+    const game = buy(this.state.game, upgrade);
+    this.set({ game });
+    const { cells } = this.state;
+    this.set({ cells: [...cells, ...new Array<null>(this.capacity - cells.length).fill(null)] });
+    this.send({ type: 'tune', ...this.tuning });
+    this.view.radar(game.section, valueOf(game, 'radar'));
+    this.told = false;
+    sounds.buy();
+    this.save();
+  }
+
+  /** How many held pieces go on a section's shelf. */
+  private heldFor(section: number) {
+    return this.state.cells.filter((c) => c !== null && sectionOf(this.varieties[c]) === section).length;
+  }
+
+  private dock(section: number, back: number) {
     this.wasCaptured = this.controls.captured;
     if (this.wasCaptured) document.exitPointerLock();
     this.controls.release();
     this.controls.still = true;
     this.wayBack = back;
-    this.set({ docked: true, chosen: null });
+    this.view.dockAt(section);
+    this.set({ docked: section, chosen: null, shopping: false });
   }
 
   /** Steps away from the shelf, turned round to face the mess again if `turn` is set. */
   undock = (turn = true) => {
-    if (!this.state.docked) return;
+    if (this.state.docked === null) return;
     clearTimeout(this.leaving);
     this.controls.still = false;
     this.controls.release();
@@ -428,132 +579,156 @@ export class Engine {
     this.controls.pitch = TILT.level;
     this.tilt.reset();
     this.canDock = false;
-    this.view.shelf?.hover(-1);
-    this.set({ docked: false, chosen: null });
+    this.view.docked.hover(-1);
+    this.set({ docked: null, chosen: null });
     if (this.wasCaptured) void this.controls.capture();
+    this.save();
+    const { game } = this.state;
+    if (!this.told && (['speed', 'capacity', 'radar'] as const).some((u) => canBuy(game, u))) {
+      this.told = true;
+      this.say('You can afford an upgrade. Find the register.', true);
+    }
   };
 
-  /** Whether the player is in front of the shelf, give or take. */
-  private nearShelf(slack = 0): boolean {
+  /** The section whose shelf the player is in front of, give or take, or -1. */
+  private nearShelf(slack = 0): number {
     const p = this.playback!.player;
-    return p.z < SHELF.front + SHELF.dockDistance + slack && Math.abs(p.x - SHELF.x) < 0.95 + slack;
+    return SECTIONS.findIndex((s) => {
+      const [across, out] = toLocal(s, p.x, p.z);
+      return out > 0 && out < SHELF.dockDistance + slack && Math.abs(across) < 0.95 + slack;
+    });
   }
 
-  /** The point just in front of the shelf that a place on the screen is over. */
-  private onShelf(x: number, y: number): Vec | null {
+  /** The point just in front of a shelf that a place on the screen is over, in the shelf's directions. */
+  private onShelf(x: number, y: number, section = this.state.docked): Vec | null {
+    if (section === null) return null;
     const { from, dir } = this.look(x, y);
-    const z = SHELF.front + 0.05;
-    const far = (z - from[2]) / dir[2];
-    return far > 0 && far < 12 ? [from[0] + dir[0] * far, from[1] + dir[1] * far, z] : null;
+    const s = SECTIONS[section];
+    const [fx, fz] = toLocal(s, from[0], from[2]);
+    const [tx, tz] = toLocal(s, from[0] + dir[0], from[2] + dir[2]);
+    const far = (0.05 - fz) / (tz - fz);
+    return far > 0 && far < 12 ? [fx + (tx - fx) * far, from[1] + dir[1] * far, 0.05] : null;
+  }
+  /** The variety whose slot is there, or -1. */
+  private slotUnder(at: Vec | null): number {
+    return at && this.state.docked !== null ? slotAt(this.state.docked, at[0], at[1]) : -1;
   }
 
   /** Tapped in the basket: the next tap on a slot places it. */
-  choose(item: number, x: number, y: number) {
-    if (!this.state.docked || this.state.out.includes(item)) return;
-    this.cellAt.set(item, [x, y]);
+  choose(item: number) {
+    if (this.state.docked === null || this.state.out.includes(item)) return;
     this.set({ chosen: this.state.chosen === item ? null : item });
     sounds.lift();
   }
 
-  /** Under a finger, which may be a little lower than the place given. `home` is its cell in the basket. */
-  drag(item: number, x: number, y: number, home: [number, number]) {
-    if (!this.state.docked) return;
+  /** Under a finger, which may be a little lower than the place given. */
+  drag(item: number, x: number, y: number) {
     const at = this.onShelf(x, y);
     if (!at) return;
     if (!this.state.out.includes(item)) {
-      this.cellAt.set(item, home);
+      const start = this.onShelf(...this.cellPlace(item));
       this.set({ out: [...this.state.out, item], chosen: null });
       sounds.lift();
-      const start = this.onShelf(...home);
       if (start) this.view.show(item, start);
     }
     this.view.show(item, at);
-    this.view.shelf?.hover(slotAt(at[0], at[1]));
+    this.view.docked.hover(this.slotUnder(at));
   }
 
   /** Let go of. Anywhere off the shelf just puts it back in the basket. */
   drop(item: number, x: number, y: number) {
-    this.view.shelf?.hover(-1);
     if (!this.state.out.includes(item)) return;
-    const at = this.onShelf(x, y);
-    const slot = at ? slotAt(at[0], at[1]) : -1;
+    this.view.docked.hover(-1);
+    const slot = this.slotUnder(this.onShelf(x, y));
     if (slot >= 0) this.offer(item, slot);
     else this.goHome(item, []);
   }
 
   private tapShelf(x: number, y: number) {
-    const at = this.onShelf(x, y);
-    const slot = at ? slotAt(at[0], at[1]) : -1;
+    const slot = this.slotUnder(this.onShelf(x, y));
     if (slot < 0) return;
     const { chosen } = this.state;
-    if (chosen === null) return this.say('Pick a bar from the basket first.');
-    const start = this.onShelf(...this.cellAt.get(chosen)!);
+    if (chosen === null) return this.say('Pick something from the basket first.');
+    const start = this.onShelf(...this.cellPlace(chosen));
     if (!start) return;
     this.view.show(chosen, start);
     this.set({ out: [...this.state.out, chosen] });
     this.offer(chosen, slot);
   }
 
-  /** Puts a bar in its slot, or bounces it back into the basket. */
+  /** Puts a piece in a slot, or bounces it back into the basket. */
   private offer(item: number, slot: number) {
     const variety = this.varieties[item];
-    const from = this.view.shownAt(item);
+    const from = this.view.storeAt(item);
     if (!from) return;
-    if (SHELF.varieties[slot] === variety) {
-      // It stays on the finger's spot until the worker's copy sets off from there. See frame().
-      this.view.show(item, from);
+    if (slot === variety) {
+      // It stays on the finger's spot until the worker's copy sets off from there. See play().
+      this.view.show(item, this.view.shownAt(item)!);
       this.sent.add(item);
-      this.send({ type: 'shelve', item, slot, from });
-      const next = this.state.cells.find((c) => c !== null && c !== item && this.varieties[c] === variety && !this.state.out.includes(c));
-      if (this.state.chosen === item) this.set({ chosen: next ?? null });
-      if (next !== undefined && next !== null) this.cellAt.set(next, this.cellPlace(next));
+      this.where[item] = SHELVED;
+      this.send({ type: 'shelve', item, from });
+      const { cells, out, chosen } = this.state;
+      const next = cells.find((c) => c !== null && c !== item && this.varieties[c] === variety && !out.includes(c));
+      if (chosen === item) this.set({ chosen: next ?? null });
       return;
     }
-    this.wrong++;
-    this.view.shelf?.flash(slot, '#e0344f', 0.6);
+    this.set({ game: { ...this.state.game, wrong: this.state.game.wrong + 1 } });
+    this.view.docked.flash(slot, '#e0344f', 0.6);
     sounds.wrong();
     buzz([18, 40, 18]);
-    this.goHome(item, [[slotX(slot), SHELF.board + 0.16, SHELF.front + 0.03], [slotX(slot), SHELF.board + 0.3, SHELF.front + 0.3]]);
+    const { x, board } = slotPlace(slot);
+    this.goHome(item, [[x, board + 0.16, 0.03], [x, board + 0.28, 0.3]]);
   }
 
-  /** Where a cell of the basket is on the screen. The page says, since only it knows. */
+  /** Where a held piece's place in the basket is on the screen. The page says, since only it knows. */
   cellPlace: (item: number) => [number, number] = () => [this.canvas.clientWidth / 2, this.canvas.clientHeight];
 
   private goHome(item: number, via: Vec[]) {
-    const home = this.onShelf(...(this.cellAt.get(item) ?? this.cellPlace(item)));
+    const home = this.onShelf(...this.cellPlace(item));
     this.view.fly(item, home ? [...via, home] : via, via.length ? 0.42 : 0.16, () => this.backIn(item));
   }
   private backIn(item: number) {
     this.set({ out: this.state.out.filter((i) => i !== item) });
   }
 
-  private placed(slot: number, count: number) {
-    const shelf = this.state.shelf.map((n, i) => (i === slot ? count : n));
-    this.set({ shelf });
-    this.view.shelf?.label(slot, count);
-    const row = count % ROW === 0;
-    const full = count === PER_SLOT;
-    this.view.shelf?.flash(slot, full ? '#2fb8a0' : '#ffffff', full ? 1 : row ? 0.85 : 0.3);
-    sounds.place((count - 1) % ROW);
-    buzz(full ? [20, 30, 40] : row ? 25 : 9);
-    if (shelf.every((n) => n === PER_SLOT)) {
-      sounds.finished();
-      this.leaving = window.setTimeout(() => this.set({ done: { seconds: this.playedMs / 1000, wrong: this.wrong } }), 1300);
-    } else {
-      if (full) sounds.slot();
-      else if (row) sounds.row();
-      // Nothing left to sort, so back to the mess. After a beat, to enjoy the last one.
-      clearTimeout(this.leaving);
-      if (!this.held) this.leaving = window.setTimeout(() => !this.held && this.undock(), row ? 900 : 420);
+  private placed(variety: number, count: number) {
+    const section = sectionOf(variety);
+    const { progress, coins, finished } = pay(this.state.game, variety, count);
+    this.set({ game: progress });
+    const shelf = this.view.shelves[section];
+    shelf.label(variety, count);
+    const big = finished === 'slot' || finished === 'section';
+    shelf.flash(variety, big ? '#2fb8a0' : '#ffffff', big ? 1 : finished === 'row' ? 0.85 : 0.3);
+    const row = rowOf(SECTIONS[section]);
+    sounds.place(Math.floor((((count - 1) % row) / row) * 10));
+    buzz(big ? [20, 30, 40] : finished === 'row' ? 25 : 9);
+    if (finished === 'row') sounds.row();
+    if (finished === 'slot') sounds.slot();
+    if (finished === 'slot' || finished === 'row') this.say(`${finished === 'row' ? 'Row' : `${varietyName(variety)} slot`} full. ${coins} coins.`, true);
+    clearTimeout(this.leaving);
+    if (finished === 'section') {
+      if (allDone(progress)) sounds.finished();
+      else sounds.section();
+      this.leaving = window.setTimeout(() => {
+        this.undock();
+        this.open({ finished: section });
+      }, 1500);
+    } else if (!this.heldFor(section)) {
+      // Nothing left for this shelf, so back to the mess. After a beat, to enjoy the last one.
+      this.leaving = window.setTimeout(() => !this.heldFor(section) && this.undock(), finished === 'piece' ? 420 : 900);
     }
   }
 
   private key = (code: string) => {
     if (this.playing) {
-      if (this.state.docked && ['KeyS', 'ArrowDown', 'Escape'].includes(code)) this.undock(false);
+      if (this.state.docked !== null) {
+        if (['KeyS', 'ArrowDown', 'Escape'].includes(code)) this.undock(false);
+      } else if (code === 'KeyE') this.shop();
+      else if (code === 'KeyQ') this.dropStrays();
+      else if (code === 'KeyF') this.power('magnet');
       return;
     }
-    const power = (['reveal', 'levitate', 'summon', 'split'] as const)[Number(code.replace('Digit', '')) - 1];
+    const power = (['reveal', 'magnet', 'summon', 'split'] as const)[Number(code.replace('Digit', '')) - 1];
     if (code.startsWith('Digit') && power) this.power(power);
     else if (code === 'KeyQ') this.tip();
     else if (code === 'KeyT') {
@@ -584,7 +759,11 @@ export class Engine {
     const eye = eyePose(player, this.controls.yaw, this.controls.pitch);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const s = this.swing;
-    this.view.draw(s ? between(eye, sortingPose(w / h, 52 / h, 104 / h), s * s * (3 - 2 * s)) : eye);
+    if (s) {
+      // Sideways, the buttons are beside the shelf. Upright, they are above it.
+      const pose = sortingPose(SECTIONS[this.sorting], w / h, (w > h ? 8 : 150) / h, (w > h ? 100 : 136) / h, w > h ? 152 / w : 0);
+      this.view.draw(between(eye, pose, s * s * (3 - 2 * s)), player);
+    } else this.view.draw(eye, player);
 
     // A frame after a hidden tab or a reload is not a frame time.
     if (ms > 0 && ms < 2000) {
@@ -600,7 +779,7 @@ export class Engine {
   /** The game's share of a frame: walking up to the shelf, and the camera's own ideas. */
   private play(dt: number, wish: { x: number; z: number }) {
     const { player, poses } = this.playback!;
-    const { docked, done } = this.state;
+    const { docked } = this.state;
     if (this.sent.size) {
       for (const item of this.sent) {
         if (poses[item * STRIDE + 1] < 0) continue;
@@ -609,12 +788,27 @@ export class Engine {
         this.backIn(item);
       }
     }
-    if (!done && dt < 1 && (this.held || this.state.shelf.some(Boolean))) this.playedMs += dt * 1000;
-    this.swing = Math.min(1, Math.max(0, this.swing + (docked ? dt : -dt) / SHELF.dockSeconds));
-    if (docked) return;
+    if (!this.busy && dt < 1) this.playedMs += dt * 1000;
+    if (docked !== null) this.sorting = docked;
+    this.swing = Math.min(1, Math.max(0, this.swing + (docked !== null ? dt : -dt) / SHELF.dockSeconds));
+    if (docked !== null || this.busy) return;
+
+    const gap = Math.hypot(
+      Math.max(0, Math.abs(player.x - REGISTER.x) - REGISTER.halfX), Math.max(0, REGISTER.z - REGISTER.halfZ - player.z),
+    );
+    const { atRegister } = this.state;
+    if (gap < REGISTER.near !== atRegister && (!atRegister || gap > REGISTER.near + 0.2)) this.set({ atRegister: !atRegister, shopping: false });
+
     const near = this.nearShelf();
-    if (!near && !this.nearShelf(0.15)) this.canDock = true;
-    if (near && this.canDock && this.held && wish.z < -0.3) return this.dock(Math.atan2(wish.x, wish.z));
+    if (near < 0 && this.nearShelf(0.15) < 0) this.canDock = true;
+    if (near >= 0 && this.canDock && this.held) {
+      const { yaw, name } = SECTIONS[near];
+      if (wish.x * Math.sin(yaw) + wish.z * Math.cos(yaw) < -0.3) {
+        if (this.heldFor(near)) return this.dock(near, Math.atan2(wish.x, wish.z));
+        this.canDock = false;
+        this.say(`Nothing in the basket goes with the ${name.toLowerCase()}.`);
+      }
+    }
     // A mouse is quick enough to look down with. This is for thumbs.
     if (this.controls.captured) return;
     const { yaw, pitch, tilted } = this.controls;
@@ -672,6 +866,7 @@ export class Engine {
   private visibility = () => {
     this.controls.release();
     this.send({ type: 'pause', on: document.hidden });
+    if (document.hidden) this.save();
     if (document.hidden) this.stopJob?.('The page was hidden, so the run was cut short. Finished rows are kept.');
   };
 
@@ -787,12 +982,13 @@ export class Engine {
   }
 }
 
-const BARS_LOAD: Load = { count: BARS.count, layout: 'bars', dormant: false };
-const emptyShelf = (layout: Layout) => ({
-  cells: new Array<number | null>(roomFor(layout).capacity).fill(null),
-  chosen: null, out: [], docked: false, shelf: new Array<number>(SLOTS).fill(0), done: null,
+const STORE_LOAD: Load = { count: STORE_COUNT, layout: 'store', dormant: isPhone };
+const emptyHands = (layout: Layout, game: Progress) => ({
+  cells: new Array<number | null>(layout === 'store' ? valueOf(game, 'capacity') : roomFor(layout).capacity).fill(null),
+  chosen: null, out: [], docked: null, choosing: false, finished: null, atRegister: false, shopping: false,
 });
 
+const FULL = (playing: boolean) => `The basket is full. ${playing ? 'Take it to a shelf.' : 'Put something down.'}`;
 /** A tap on the wrist from phones that can. iPhones cannot. */
 function buzz(pattern: number | number[]) {
   try {
@@ -804,7 +1000,7 @@ function buzz(pattern: number | number[]) {
 
 const FIZZLED: Record<Power, string> = {
   reveal: 'Nothing to reveal.',
-  levitate: 'Nothing there to lift. Look at a heap.',
+  magnet: 'Nothing near enough to grab.',
   summon: 'None of those in the open nearby.',
   split: 'No spheres there. Look at some.',
 };

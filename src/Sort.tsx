@@ -1,81 +1,118 @@
-// The game's own screen: how far along the shelf is, the basket, and sorting out of it by finger.
-import { useEffect, useRef, useState } from 'react';
-import { BARS } from './config.ts';
+// The basket, and sorting out of it by finger. Small baskets show every piece. Bigger ones stack them.
+import { useEffect, useRef } from 'react';
+import { SECTIONS } from './config.ts';
 import { isPhone, type Engine } from './engine.ts';
-import { varietiesFor, varietyName } from './sim/items.ts';
-import { picture } from './view/scene.ts';
+import { STORE_COUNT, sectionOf, varietiesFor, varietyName } from './sim/items.ts';
+import { picture } from './view/wrappers.ts';
 
-const VARIETY = varietiesFor(BARS.count, 'bars');
-/** How far a finger moves before a press on a bar is a drag and not a tap. */
+const VARIETY = varietiesFor(STORE_COUNT, 'store');
+/** The biggest basket that still shows its pieces one by one. */
+const SINGLES = 5;
+/** Stacks shown out on the floor. The number beside them says the rest. */
+const PEEK = 8;
+/** How far a finger moves before a press on a piece is a drag and not a tap. */
 const SLIP = 7;
-/** A finger covers what it holds, so the bar floats this far above it. */
+/** A finger covers what it holds, so the piece floats this far above it. */
 const LIFT = 46;
 
-export function Sort({ engine }: { engine: Engine }) {
-  const { cells, chosen, out, docked, shelf, hint, done } = engine.state;
-  const placed = shelf.reduce((a, b) => a + b, 0);
+interface Tile {
+  key: number;
+  variety: number;
+  items: number[];
+}
+
+export function Basket({ engine }: { engine: Engine }) {
+  const { cells, chosen, out, docked, game, hint } = engine.state;
   const tray = useRef<HTMLDivElement>(null);
-  const press = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const press = useRef<Press | null>(null);
+  const singles = cells.length <= SINGLES;
+  const here = docked !== null;
 
-  const middle = (index: number): [number, number] => {
-    const r = tray.current!.children[index].getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height / 2];
-  };
+  let tiles: (Tile | null)[];
+  if (singles) tiles = cells.map((item, key) => (item === null ? null : { key, variety: VARIETY[item], items: [item] }));
+  else {
+    const stacks = new Map<number, Tile>();
+    for (const item of cells) {
+      if (item === null) continue;
+      const variety = VARIETY[item];
+      const stack = stacks.get(variety);
+      if (stack) stack.items.push(item);
+      else stacks.set(variety, { key: variety, variety, items: [item] });
+    }
+    tiles = [...stacks.values()];
+    // At a shelf, only what goes on it, in the order of its slots.
+    if (here) tiles = tiles.filter((t) => sectionOf(t!.variety) === docked).sort((a, b) => a!.variety - b!.variety);
+  }
+  const held = cells.filter((c) => c !== null).length;
+  const elsewhere = here ? cells.filter((c) => c !== null && sectionOf(VARIETY[c]) !== docked).length : 0;
+
   useEffect(() => {
-    engine.cellPlace = (item) => middle(Math.max(0, engine.state.cells.indexOf(item)));
-  }, [engine]);
+    engine.cellPlace = (item) => {
+      const tile = tray.current?.querySelector(singles ? `[data-item="${item}"]` : `[data-variety="${VARIETY[item]}"]`) ?? tray.current;
+      if (!tile) return [window.innerWidth / 2, window.innerHeight];
+      const r = tile.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+  }, [engine, singles]);
 
-  if (done) return <Done engine={engine} {...done} />;
+  const shown = here || singles ? tiles : tiles.slice(0, PEEK);
   return (
     <>
-      {!docked && <div className="crosshair" aria-hidden />}
-      <div className="progress">
-        <b>{placed}</b> of {BARS.count} bars
-        <progress value={placed} max={BARS.count} />
-      </div>
-
-      <div className={docked ? 'basket docked' : 'basket'} ref={tray}>
-        {cells.map((item, index) =>
-          item === null ? <span key={index} /> : (
+      <div className={`basket${here ? ' docked' : ''}${singles ? '' : ' stacked'}`} ref={tray}>
+        {shown.map((tile, index) => {
+          if (!tile) return <span key={index} />;
+          const { key, variety, items } = tile;
+          const left = items.filter((i) => !out.includes(i));
+          const item = left[0] ?? items[0];
+          const wrongShelf = here && sectionOf(variety) !== docked;
+          return (
             <button
               // Only hidden while it is out. iPhones lose track of a finger if what it pressed goes away.
-              key={index} className={out.includes(item) ? 'out' : undefined} tabIndex={docked ? 0 : -1} aria-pressed={chosen === item} aria-label={varietyName(VARIETY[item])}
+              key={key} className={left.length ? (wrongShelf ? 'stray' : undefined) : 'out'} disabled={wrongShelf}
+              data-item={items[0]} data-variety={variety} tabIndex={here ? 0 : -1}
+              aria-pressed={chosen !== null && items.includes(chosen)}
+              aria-label={`${varietyName(variety)}${items.length > 1 ? `, ${items.length}` : ''}`}
               onPointerDown={(e) => {
-                if (!docked || press.current || out.includes(item)) return;
+                if (!here || press.current || !left.length) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-                follow(engine, item, press, middle(index), e.pointerType !== 'mouse');
+                follow(engine, item, press, e.pointerType !== 'mouse');
               }}
               // Taps by finger and mouse are dealt with above. This is Enter and Space.
-              onClick={(e) => e.detail === 0 && engine.choose(item, ...middle(index))}
+              onClick={(e) => e.detail === 0 && engine.choose(item)}
             >
-              <img src={picture(VARIETY[item])} alt="" draggable={false} />
+              <img src={picture(variety)} alt="" draggable={false} />
+              {left.length > 1 && <b>{left.length}</b>}
             </button>
-          ),
-        )}
+          );
+        })}
+        {!here && !singles && <em>{held} of {cells.length}</em>}
       </div>
-
-      {docked && <button className="leave" onClick={() => engine.undock()}>Step back</button>}
+      {elsewhere > 0 && !singles && <p className="elsewhere">{elsewhere} more for other shelves</p>}
       {hint ? <p className="toast" role="status">{hint}</p>
-        : docked && placed < 10 && <p className="toast faint">{chosen === null ? 'Drag each bar to its slot' : `${isPhone ? 'Tap' : 'Click'} its slot`}</p>}
+        : here && game.shelf.reduce((a, b) => a + b, 0) < 10 && (
+          <p className="toast">{chosen === null ? `Drag each one to its slot` : `${isPhone ? 'Tap' : 'Click'} its slot`}</p>
+        )}
     </>
   );
 }
 
-/**
- * Follows one finger from a press on a bar to its release.
- */
-function follow(
-  engine: Engine, item: number, press: { current: { id: number; x: number; y: number; moved: boolean } | null },
-  home: [number, number], finger: boolean,
-) {
+interface Press {
+  id: number;
+  x: number;
+  y: number;
+  moved: boolean;
+}
+
+/** Follows one finger from a press on a piece to its release. */
+function follow(engine: Engine, item: number, press: { current: Press | null }, finger: boolean) {
   const lift = finger ? LIFT : 0;
   const move = (e: PointerEvent) => {
     const p = press.current;
     if (!p || e.pointerId !== p.id) return;
     if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < SLIP) return;
     p.moved = true;
-    engine.drag(item, e.clientX, e.clientY - lift, home);
+    engine.drag(item, e.clientX, e.clientY - lift);
   };
   const end = (e: PointerEvent) => {
     const p = press.current;
@@ -85,64 +122,13 @@ function follow(
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
     if (!p.moved) {
-      if (e.type === 'pointerup') engine.choose(item, ...home);
+      if (e.type === 'pointerup') engine.choose(item);
     } else if (e.type === 'pointerup') engine.drop(item, e.clientX, e.clientY - lift);
-    else engine.drop(item, ...home);
+    else engine.drop(item, -1, -1);
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
 }
 
-function Done({ engine, seconds, wrong }: { engine: Engine; seconds: number; wrong: number }) {
-  const minutes = Math.floor(seconds / 60);
-  return (
-    <section className="done">
-      <h1>The bars are back</h1>
-      <p>
-        {BARS.count} bars in {minutes}:{String(Math.floor(seconds % 60)).padStart(2, '0')}, or {(BARS.count / (seconds / 60)).toFixed(0)} a minute.{' '}
-        {wrong ? `${wrong} went in the wrong slot first.` : 'None in the wrong slot.'}
-      </p>
-      <button className="go" onClick={engine.startGame}>Wreck it again</button>
-    </section>
-  );
-}
-
-/** The game's menu. Anything that throws the shelf away has to be pressed twice. */
-export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boolean; setStats: (on: boolean) => void }) {
-  const [open, setOpen] = useState(false);
-  const { sound, shelf } = engine.state;
-  const started = shelf.some(Boolean);
-  const leave = (go: () => void) => () => {
-    setOpen(false);
-    go();
-  };
-  return (
-    <div className="corner">
-      <button className="toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Menu'}</button>
-      {open && (
-        <div className="panel menu">
-          <label className="check">
-            <input type="checkbox" checked={sound} onChange={(e) => engine.setSound(e.target.checked)} />
-            Sound
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={stats} onChange={(e) => setStats(e.target.checked)} />
-            Show performance
-          </label>
-          <Sure ask={started} onClick={leave(engine.startGame)}>Start again</Sure>
-          <Sure ask={started} onClick={leave(engine.startTest)}>Stress test and powers</Sure>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Sure({ ask, onClick, children }: { ask: boolean; onClick: () => void; children: string }) {
-  const [asked, setAsked] = useState(false);
-  return (
-    <button className={asked ? 'go' : undefined} onClick={() => (ask && !asked ? setAsked(true) : onClick())}>
-      {asked ? 'This empties the shelf. Sure?' : children}
-    </button>
-  );
-}
+export const sectionName = (section: number | null) => (section === null ? 'Pick a section' : SECTIONS[section].name);

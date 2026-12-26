@@ -3,17 +3,26 @@ import { useState } from 'react';
 import { POWERS, type Power } from './config.ts';
 import { isPhone, targetName, type Engine } from './engine.ts';
 import { KINDS, VARIETIES, varietyName } from './sim/items.ts';
-import { picture } from './view/scene.ts';
+import { picture } from './view/wrappers.ts';
 
 const POWER_NAMES: [Power, string][] = [
-  ['reveal', 'Reveal'], ['levitate', 'Levitate'], ['summon', 'Summon'], ['split', 'Split'],
+  ['reveal', 'Reveal'], ['magnet', 'Magnet'], ['summon', 'Summon'], ['split', 'Split'],
 ];
 
+/** Drains and counts down while it recharges. The readout redraws it a few times a second. */
+export function PowerButton({ engine, power, name, hotkey }: { engine: Engine; power: Power; name: string; hotkey: string }) {
+  const left = Math.max(0, (engine.state.ready[power] - performance.now()) / 1000);
+  return (
+    <button className="power" disabled={left > 0} onClick={() => engine.power(power)}>
+      <i style={{ height: `${(left / POWERS[power].cooldown) * 100}%` }} />
+      <span>{name}{left > 0 ? <small>{Math.ceil(left)}</small> : !isPhone && <small>{hotkey}</small>}</span>
+    </button>
+  );
+}
+
 export function Play({ engine, showPowers }: { engine: Engine; showPowers: boolean }) {
-  const { basket, inHand, target, ready, hint } = engine.state;
+  const { basket, inHand, target, hint } = engine.state;
   const [choosing, setChoosing] = useState(false);
-  // The readout redraws all of this a few times a second, which is often enough for a countdown.
-  const now = performance.now();
   return (
     <>
       <div className="crosshair" aria-hidden />
@@ -41,15 +50,7 @@ export function Play({ engine, showPowers }: { engine: Engine; showPowers: boole
 
       {showPowers && (
         <div className="powers">
-          {POWER_NAMES.map(([power, name], n) => {
-            const left = Math.max(0, (ready[power] - now) / 1000);
-            return (
-              <button key={power} disabled={left > 0} onClick={() => engine.power(power)}>
-                <i style={{ height: `${(left / POWERS[power].cooldown) * 100}%` }} />
-                <span>{name}{left > 0 ? <small>{Math.ceil(left)}</small> : !isPhone && <small>{n + 1}</small>}</span>
-              </button>
-            );
-          })}
+          {POWER_NAMES.map(([power, name], n) => <PowerButton key={power} engine={engine} power={power} name={name} hotkey={String(n + 1)} />)}
         </div>
       )}
 

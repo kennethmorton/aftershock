@@ -95,31 +95,24 @@ test('summon takes the nearest uncovered targets and nothing else', () => {
   world.free();
 });
 
-test('levitate clears everything but the target, then gives it all back', () => {
-  const { world, hands, run, at, tidy, hx, hz } = setup();
-  const inside = new Nearby(world, hx, hz, 0.6).items;
-  const target = varieties[inside[0]];
-  const n = hands.levitate(target, hx, hz);
-  assert.ok(n > 60, String(n));
-  run(120);
-  const heights = inside.map((i) => [varieties[i] === target, at(i)[1]] as const);
-  assert.ok(heights.every(([isTarget, y]) => (isTarget ? y < 0.1 : y > 1.4)), JSON.stringify(heights));
-  // One can be snatched out of the air.
-  const flying = inside.find((i) => varieties[i] !== target)!;
-  assert.ok(hands.grab(flying));
-  run(POWERS.levitate.seconds * 60);
-  assert.deepEqual(hands.basket, [flying]);
+test('the magnet grabs anything near, until the basket is full', () => {
+  const { world, hands, run, tidy, hx, hz } = setup();
+  hands.grab(new Nearby(world, hx, hz, 0.3).items[0]);
+  run(20);
+  assert.equal(hands.magnet(hx, hz), ROOM.capacity - 1);
+  run(60);
+  assert.equal(hands.basket.length, ROOM.capacity);
+  assert.ok(new Set(hands.basket.map((i) => varieties[i])).size > 5, 'it was choosy');
+  assert.equal(hands.magnet(hx, hz), 0, 'it overfilled the basket');
   tidy();
   world.free();
 });
 
-test('walking off in the middle of a levitate still lands it properly', () => {
-  const { world, hands, run, tidy, hx, hz } = setup();
-  hands.levitate(null, hx, hz);
-  world.wish.x = -1;
-  run(500);
-  world.wish.x = 0;
-  tidy();
+test('the magnet has nothing to grab in an empty corner', () => {
+  const { world, hands } = setup();
+  world.player.x = ROOM.halfX - 0.5;
+  world.player.z = ROOM.halfZ - 0.5;
+  assert.equal(hands.magnet(world.player.x, world.player.z), 0);
   world.free();
 });
 

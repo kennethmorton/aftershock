@@ -7,17 +7,30 @@ export interface Load {
   dormant: boolean;
 }
 
+/** A game to pick up from. */
+export interface Restore {
+  /** HELD, SHELVED or neither, for every item. */
+  where: Uint8Array;
+  /** Where things were lying, or null for where the earthquake left them. */
+  poses: Float32Array | null;
+  /** Something was moving, or has gone from under something else, so it all has to settle first. */
+  loose: boolean;
+}
+
 export type ToWorker =
-  | ({ type: 'load'; run: number } & Load)
+  | ({ type: 'load'; run: number; speed: number; capacity: number; restore?: Restore } & Load)
+  /** The player has bought something. */
+  | { type: 'tune'; speed: number; capacity: number }
   | { type: 'input'; x: number; z: number }
   | { type: 'dormant'; on: boolean }
   | { type: 'walk' }
   | { type: 'grab'; item: number }
   /** Puts one held item on a surface at a place. */
   | { type: 'put'; item: number; x: number; y: number; z: number }
-  | { type: 'tip'; x: number; z: number }
-  /** Puts a held item in a slot of the shelf, setting off from a place. */
-  | { type: 'shelve'; item: number; slot: number; from: [number, number, number] }
+  /** `only` leaves the rest in the basket. */
+  | { type: 'tip'; x: number; z: number; only?: number[] }
+  /** Puts a held item in its slot, setting off from a place. */
+  | { type: 'shelve'; item: number; from: [number, number, number] }
   /** Reveal is only drawing, so it never comes here. `target` is a variety. */
   | { type: 'power'; power: Exclude<Power, 'reveal'>; target: number | null; x: number; z: number }
   | { type: 'pause'; on: boolean }
