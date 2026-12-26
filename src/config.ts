@@ -59,7 +59,7 @@ export const STACK: Record<string, { across: number; high: number; deep: number 
 };
 
 export interface Shelf {
-  /** The kind of candy it takes, which the player has to find out. See KINDS in sim/items.ts. */
+  /** The kind of candy it takes, which its sign says. See KINDS in sim/items.ts. */
   kind: string;
   /** The middle of the shelf's front, and the way it faces: 0 is towards +z. Quarter turns only. */
   x: number;
@@ -194,7 +194,7 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Claim 3 slots', 'claimed', 3, 10],
   ['Place 10 bars', 'bar', 10, 5],
   ['Place 5 in one go', 'haul', 5, 10],
-  ['Work out 2 shelves', 'opened', 2, 10],
+  ['Start on 2 racks', 'opened', 2, 10],
   ['Put 25 pieces away', 'placed', 25, 10],
   ['10 right in a row', 'streak', 10, 10],
   ['Place 10 packs of gum', 'gum', 10, 10],
@@ -202,7 +202,7 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Claim 10 slots', 'claimed', 10, 20],
   ['Place 10 bags of gummies', 'gummies', 10, 10],
   ['Put 50 pieces away', 'placed', 50, 15],
-  ['Work out 4 shelves', 'opened', 4, 20],
+  ['Start on 4 racks', 'opened', 4, 20],
   ['Place 10 taffies', 'taffy', 10, 10],
   ['Walk 500 metres', 'walked', 500, 10],
   ['Place 10 fudges', 'fudge', 10, 10],
@@ -213,7 +213,7 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Put 100 pieces away', 'placed', 100, 25],
   ['Buy 6 upgrades', 'bought', 6, 20],
   ['Fill a slot', 'full', 1, 20],
-  ['Work out 9 shelves', 'opened', 9, 35],
+  ['Start on 9 racks', 'opened', 9, 35],
   ['Claim 25 slots', 'claimed', 25, 40],
   ['Place 50 bars', 'bar', 50, 20],
   ['Place 50 packs of gum', 'gum', 50, 20],
@@ -230,9 +230,9 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Buy 12 upgrades', 'bought', 12, 40],
   ['Claim 50 slots', 'claimed', 50, 75],
   ['Fill 10 slots', 'full', 10, 50],
-  ['Finish a shelf', 'shelves', 1, 75],
+  ['Finish a rack', 'shelves', 1, 75],
   ['Put 500 pieces away', 'placed', 500, 75],
-  ['Work out every shelf', 'opened', 18, 75],
+  ['Start on every rack', 'opened', 18, 75],
   ['100 right in a row', 'streak', 100, 100],
   ['Buy 20 upgrades', 'bought', 20, 75],
   ['Claim every slot', 'claimed', 84, 150],
@@ -240,7 +240,7 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Place 40 in one go', 'haul', 40, 75],
   ['Fill 40 slots', 'full', 40, 100],
   ['Walk 5 kilometres', 'walked', 5000, 50],
-  ['Finish 7 shelves', 'shelves', 7, 150],
+  ['Finish 7 racks', 'shelves', 7, 150],
   ['Put 2,000 pieces away', 'placed', 2000, 200],
   ['Buy everything', 'bought', 33, 100],
   ['Put the whole store back', 'shelves', 18, 500],

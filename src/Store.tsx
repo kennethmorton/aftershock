@@ -79,10 +79,10 @@ function Intro({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Start">
       <h1>So, there was an earthquake</h1>
       <p>
-        {number(STORE_COUNT)} pieces of candy are on the floor, and every label has fallen off the shelves. Pick things up. Take
-        them to a shelf. If you put the right thing on the right shelf, that slot is taken for good and gets its label back.
+        {number(STORE_COUNT)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
+        the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for.
       </p>
-      <p>Nobody can remember what went where. Good luck.</p>
+      <p>The wrappers do not say what is inside. Good luck.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>
     </section>
   );
@@ -100,7 +100,7 @@ function Finished({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Finished">
       <h1>The store is back in order</h1>
       <p>
-        {number(STORE_COUNT)} pieces on {SHELVES.length} shelves in {clock(seconds)}. You walked {number(tally.walked)} metres and
+        {number(STORE_COUNT)} pieces on {SHELVES.length} racks in {clock(seconds)}. You walked {number(tally.walked)} metres and
         were wrong {number(tally.wrong)} times.
       </p>
       <button className="go" onClick={engine.startOver}>Wreck it again</button>

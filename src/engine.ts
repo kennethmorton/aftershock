@@ -5,7 +5,7 @@ import {
   roomFor, type Layout, type Power, type Upgrade,
 } from './config.ts';
 import {
-  HELD, SHELVED, TRACKS, allDone, award, buy, canBuy, fromCode, homes, inSlot, isOpen, keep, kept, newGame, pay, toCode, tuningOf,
+  HELD, SHELVED, TRACKS, allDone, award, buy, canBuy, fromCode, homes, inSlot, keep, kept, newGame, pay, toCode, tuningOf,
   valueOf, type Progress, type Saved, type Tally,
 } from './game.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
@@ -559,7 +559,6 @@ export class Engine {
   private furnish() {
     const { game } = this.state;
     game.claims.forEach((variety, slot) => this.view.shelves[SLOTS[slot].shelf].label(slot, variety, inSlot(game, slot)));
-    this.view.shelves.forEach((shelf, i) => shelf.open(isOpen(game, i)));
     this.open({ intro: !game.tally.grabbed && !game.shelf.some(Boolean) });
     this.guide();
   }
@@ -786,7 +785,6 @@ export class Engine {
     this.update(progress);
     const view = this.view.shelves[shelf];
     view.label(slot, variety, count);
-    view.open(true);
     const big = finished === 'slot' || finished === 'shelf';
     view.flash(slot, big ? '#2fb8a0' : finished === 'claim' ? '#ffd34d' : '#ffffff', big || finished === 'claim' ? 1 : finished === 'row' ? 0.85 : 0.3);
     const row = rowOf(kindOf(variety));
@@ -795,7 +793,7 @@ export class Engine {
     if (finished === 'claim') sounds.claim();
     if (finished === 'row') sounds.row();
     if (finished === 'slot') sounds.slot();
-    if (big) this.say(`${finished === 'shelf' ? 'Whole shelf' : varietyName(variety)} done. $${money}.`, true);
+    if (big) this.say(`${finished === 'shelf' ? 'Whole rack' : varietyName(variety)} done. $${money}.`, true);
     clearTimeout(this.leaving);
     if (allDone(progress)) {
       sounds.finished();

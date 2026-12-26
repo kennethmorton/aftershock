@@ -101,7 +101,7 @@ export function Basket({ engine }: { engine: Engine }) {
       </div>
       {hint ? <p className="toast" role="status">{hint}</p>
         : here && placed(game) < 3 && (
-          <p className="toast">{chosen === null || out.includes(chosen) ? 'Drag a piece to a slot. See if it takes.' : `${isPhone ? 'Tap' : 'Click'} a slot`}</p>
+          <p className="toast">{chosen === null || out.includes(chosen) ? 'Drag a piece to any empty slot' : `${isPhone ? 'Tap' : 'Click'} a slot`}</p>
         )}
     </>
   );

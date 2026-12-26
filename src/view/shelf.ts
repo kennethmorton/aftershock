@@ -5,8 +5,9 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SHELF, SHELVES, type Room } from '../config.ts';
-import { KINDS, stockOf, varietyName } from '../sim/items.ts';
+import { KINDS, stockOf, varietyName, type Kind } from '../sim/items.ts';
 import { SLOTS, slotsOf, widthOf } from '../sim/shelf.ts';
+import { emblem } from './emblem.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
 import { drawing } from './wrappers.ts';
@@ -43,6 +44,25 @@ export function sign(text: string, colour: string, width: number, height: number
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(text.toUpperCase(), w / 2, 70, w - 24);
+    }),
+  }));
+}
+
+/** The board over a rack: a picture of what goes there, and the word for it. */
+function rackSign(kind: Kind, width: number): Mesh {
+  const height = 0.46;
+  const h = 256;
+  const w = Math.round((h * width) / height);
+  return new Mesh(new PlaneGeometry(width, height), new MeshBasicMaterial({
+    map: paint(w, h, (g) => {
+      g.fillStyle = kind.colour;
+      g.fillRect(0, 0, w, h);
+      emblem(g, kind.id, w / 2, 88, 74, CREAM, kind.colour);
+      g.fillStyle = CREAM;
+      g.font = "700 76px 'Barlow Condensed', sans-serif";
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(kind.name.toUpperCase(), w / 2, 212, w - 24);
     }),
   }));
 }
@@ -86,13 +106,13 @@ export function furniture({ fixtures, wallHeight }: Room): Mesh {
 /** Pixels of a label. All of a shelf's labels share one picture. */
 const LABEL = { w: 256, h: 80 };
 
-/** The parts of a shelf that change. They start blank, and fill in as the player works it out. */
+/** The parts of a shelf that change. The rack says what kind it takes. The slots start blank, and the first piece in one names it. */
 export class ShelfView {
   /** In the shelf's own directions: x along it, z out of its front. */
   readonly group = new Group();
   private labels: CanvasTexture;
   private lights = new Map<number, Mesh<PlaneGeometry, MeshBasicMaterial>>();
-  private title: Mesh;
+  private kind: Kind;
   private hovered = -1;
   /** Slots glowing because the piece in hand goes there. */
   private wanted: number[] = [];
@@ -101,15 +121,14 @@ export class ShelfView {
 
   constructor(shelf: number) {
     const s = SHELVES[shelf];
-    const kind = KINDS.find((k) => k.id === s.kind)!;
+    this.kind = KINDS.find((k) => k.id === s.kind)!;
     this.slots = slotsOf(shelf);
     this.columns = s.columns;
     this.group.position.set(s.x, 0, s.z);
     this.group.rotation.y = s.yaw;
-    this.title = sign(kind.name, kind.colour, widthOf(s), 0.3);
-    this.title.position.set(0, (SHELF.height + SHELF.boards[0] + 0.36) / 2, 0.004);
-    this.title.visible = false;
-    this.group.add(this.title);
+    const title = rackSign(this.kind, widthOf(s));
+    title.position.set(0, (SHELF.height + SHELF.boards[0] + 0.36) / 2, 0.004);
+    this.group.add(title);
 
     this.labels = paint(LABEL.w * s.columns, LABEL.h * 2, () => {});
     const plates = this.slots.map((slot, i) => {
@@ -136,12 +155,7 @@ export class ShelfView {
     }
   }
 
-  /** Puts the name of the shelf up. */
-  open(on: boolean) {
-    this.title.visible = on;
-  }
-
-  /** Writes a slot's label. A blank one says nothing at all. */
+  /** Writes a slot's label. One that nobody has claimed only shows what kind of thing the rack takes. */
   label(slot: number, variety: number, count: number) {
     const i = this.slots.indexOf(slot);
     const g = (this.labels.image as HTMLCanvasElement).getContext('2d')!;
@@ -155,7 +169,8 @@ export class ShelfView {
     const full = count >= stock;
     g.fillStyle = full ? '#17685f' : variety < 0 ? '#e6d6c2' : CREAM;
     g.fillRect(0, 0, w, h);
-    if (variety >= 0) {
+    if (variety < 0) emblem(g, this.kind.id, w / 2, h / 2, 30, '#c3a98f', '#e6d6c2');
+    else {
       const image = drawing(variety);
       const scale = Math.min(66 / image.width, 48 / image.height);
       g.drawImage(image, 41 - (image.width * scale) / 2, 33 - (image.height * scale) / 2, image.width * scale, image.height * scale);

@@ -64,11 +64,11 @@ export const tuningOf = (p: Progress): Tuning => ({
 
 // Shelves
 
-/** What is on a slot: how many, out of how many. An unclaimed one is empty, and gives nothing away. */
+/** What is on a slot: how many, out of how many. An unclaimed one is empty. */
 export const inSlot = (p: Progress, slot: number) => (p.claims[slot] < 0 ? 0 : p.shelf[p.claims[slot]]);
 export const isFull = (p: Progress, slot: number) => p.claims[slot] >= 0 && inSlot(p, slot) === stockOf(p.claims[slot]);
-/** Whether the player has worked out what a shelf is for. */
-export const isOpen = (p: Progress, shelf: number) => slotsOf(shelf).some((slot) => p.claims[slot] >= 0);
+/** Whether anything has been put on a shelf yet. */
+const isOpen = (p: Progress, shelf: number) => slotsOf(shelf).some((slot) => p.claims[slot] >= 0);
 export const shelfDone = (p: Progress, shelf: number) => slotsOf(shelf).every((slot) => isFull(p, slot));
 export const placed = (p: Progress) => p.shelf.reduce((a, b) => a + b, 0);
 export const allDone = (p: Progress) => placed(p) === STORE_COUNT;

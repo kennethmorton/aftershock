@@ -15,12 +15,12 @@ are what to turn down.
 
 ## How it plays
 
-**The game gives nothing away.** Shelves start blank. Nobody is told which shelf takes what, or
-that there is such a thing as a wrong shelf. A piece can be tried in any slot:
+**The racks say what kind of candy they take,** with a picture and a word, and nothing more. Which
+brand goes in which slot is up to the player, and nothing says what kind a goofy name is.
 
-- The wrong kind for that shelf bounces back.
-- The first right piece in a blank slot *claims* it. The slot gets its label, the shelf gets its
-  sign, and from then on it takes only that variety. That variety goes nowhere else.
+- The wrong kind for a rack bounces back.
+- The first piece in an empty slot *claims* it. The slot gets that brand's label, and from then on
+  takes nothing else. That brand goes nowhere else.
 - There are exactly as many slots for a kind as it has varieties, so nobody can paint themselves
   into a corner by choosing one blank slot over another.
 
@@ -117,7 +117,7 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
 | `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
 | `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
-| `src/view/wrappers.ts` | What is printed on every variety. |
+| `src/view/wrappers.ts`, `emblem.ts` | What is printed on every variety, and the picture for each kind on the racks. |
 | `src/view/scene.ts` | Drawing. One InstancedMesh per kind, with every wrapper of it in one layered texture. |
 | `src/view/controls.ts` | Floating joystick, drag to look, WASD and mouse. |
 | `src/view/pick.ts` | Works out which item a tap meant. |
