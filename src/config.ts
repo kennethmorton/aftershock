@@ -109,7 +109,7 @@ export const SHELVES: Shelf[] = [
   ...line(6.37, 6, EAST, ['chocolate', 2]),
 ];
 
-export const REGISTER = { x: 0, z: 7.68, halfX: 0.9, halfZ: 0.32, height: 1, /** How near counts as being at it. */ near: 1.3 };
+export const REGISTER = { x: 0, z: 7.68, halfX: 0.9, halfZ: 0.32, height: 1, /** How near counts as being at it. */ near: 1.3, /** Seconds on the floor with money to spend before it is mentioned again. */ remind: 90 };
 
 const WALL = 3;
 export const STORE: Room = {

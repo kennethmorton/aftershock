@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { GOALS, HAT, JARS, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
 import type { Engine } from './engine.ts';
 import { TRACKS, away, canBuy, canBuyHat, garyParts, isLocked, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
-import { PACKED, ROUND, STORE_COUNT, varietyName } from './sim/items.ts';
+import { STORE_COUNT, varietyName } from './sim/items.ts';
 import { picture } from './view/wrappers.ts';
 import { Basket } from './Sort.tsx';
 import { PowerButton } from './Play.tsx';
@@ -119,21 +119,9 @@ function Goals({ engine }: { engine: Engine }) {
 
 function Intro({ engine }: { engine: Engine }) {
   return (
-    <section className="sheet" aria-label="Start">
-      <h1>So, there was an earthquake</h1>
-      <p>
-        {number(PACKED)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
-        the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for, and every brand fills a few.
-      </p>
-      <p>
-        The store is in pieces too. Walk up to a price tag to pay for what it hangs by. The better the place looks, the more
-        every piece is worth.
-      </p>
-      <p>
-        There are also {number(ROUND)} jawbreakers. They go in jars, in ten sorts that look like five. You will want to leave
-        those for a bit.
-      </p>
-      <p>The wrappers do not say what is inside. Good luck.</p>
+    <section className="sheet short" aria-label="Start">
+      <h1>There has been an earthquake!</h1>
+      <p>We need to clean this place up.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>
     </section>
   );

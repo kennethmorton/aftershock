@@ -155,6 +155,8 @@ export class Engine {
   private busyUntil = 0;
   /** The register has been mentioned since the last purchase. */
   private told = false;
+  /** Seconds on the floor since then, or since anything was bought. */
+  private quiet = 0;
   /** The last variety picked up or pointed at, for the nose. */
   private scent: number | null = null;
   /** Pieces placed since walking up to this shelf. */
@@ -235,6 +237,7 @@ export class Engine {
     this.from.at = 1;
     this.playedMs = 0;
     this.told = false;
+    this.quiet = 0;
     this.scent = null;
     this.walked = 0;
     this.where = saved ? saved.where.slice() : new Uint8Array(load.count);
@@ -766,6 +769,7 @@ export class Engine {
     this.set({ cells: [...cells, ...new Array<null>(this.capacity - cells.length).fill(null)] });
     this.send({ type: 'tune', tuning: this.tuning });
     this.told = false;
+    this.quiet = 0;
     this.guide();
     sounds.buy();
     this.save();
@@ -789,6 +793,7 @@ export class Engine {
     buzz([14, 60, 14, 60, 30]);
     this.say(`${job.done} ${after.piece > before.piece ? `That is another star. Pieces now pay $${after.piece}` : 'Full slots now pay'}${after.piece > before.piece ? ', full slots' : ''} $${after.slot}.`, true, 5000);
     this.told = false;
+    this.quiet = 0;
     this.tuneIn();
     this.save();
   }
@@ -953,14 +958,19 @@ export class Engine {
     if (this.wasCaptured) void this.controls.capture();
     this.guide();
     this.save();
-    if (this.told) return;
+    if (!this.told) this.remind();
+  };
+
+  /** Mentions the register, or failing that a repair, if there is money for it. */
+  private remind() {
     const { game } = this.state;
     const job = repairsLeft(game).find(({ id }) => canFix(game, id));
     const at = TRACKS.some((u) => canBuy(game, u)) || canBuyHat(game);
     this.told = at || !!job;
-    if (job) this.say(`You can afford to ${job.does[0].toLowerCase()}${job.does.slice(1)}${at ? ', or something at the register' : ''}.`, true);
-    else if (at) this.say('You can afford something at the register.', true);
-  };
+    this.quiet = 0;
+    if (at) this.say(`You have $${game.money}. Go to the register and spend it.`, true, 4500);
+    else if (job) this.say(`You can afford to ${job.does[0].toLowerCase()}${job.does.slice(1)}.`, true);
+  }
 
   /** How far the player is in front of a shelf, or Infinity if they are off to one side or behind it. */
   private before(shelf: number, slack = 0): number {
@@ -1245,6 +1255,9 @@ export class Engine {
     );
     const { atRegister } = this.state;
     if (gap < REGISTER.near !== atRegister && (!atRegister || gap > REGISTER.near + 0.2)) this.set({ atRegister: !atRegister, shopping: false });
+    // Somebody at the register does not need telling.
+    this.quiet += dt;
+    if (this.quiet > REGISTER.remind && !atRegister && !this.state.hint) this.remind();
     const tag = this.nearTag();
     if (tag !== this.state.atTag) this.set({ atTag: tag });
 
