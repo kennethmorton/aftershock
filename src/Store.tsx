@@ -1,5 +1,5 @@
 // The game's screens over the store: the goal, the money, the register, the list of goals and the menu.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GOALS, HAT, JARS, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
 import type { Engine, Lesson as Teach } from './engine.ts';
 import { TRACKS, away, canBuy, canBuyHat, garyParts, isLocked, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
@@ -138,12 +138,21 @@ function Goals({ engine }: { engine: Engine }) {
   );
 }
 
+/** Opened from the home screen, so there is no browser round it. Older iPhones only say so their own way. */
+const housed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as { standalone?: boolean }).standalone === true;
+/** On an iPhone, in a browser tab, on the game's own address. */
+const homeless = /iPhone|iPad/.test(navigator.userAgent) && !housed && window.parent === window;
+/** iPhones only do this for films. Everything else will do it for a game. */
+const canFill = document.fullscreenEnabled === true && !housed;
+
 function Intro({ engine }: { engine: Engine }) {
   return (
     <section className="sheet short" aria-label="Start">
       <h1>There has been an earthquake!</h1>
       <p>We need to clean this place up.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>
+      {/* Now rather than later: the home screen has a save of its own, so moving means starting again. */}
+      {homeless && !canFill && <p className="aside">To lose the tabs: Share, then Add to Home Screen.</p>}
     </section>
   );
 }
@@ -215,9 +224,6 @@ function Offer({ game, upgrade, onBuy }: { game: Progress; upgrade: Upgrade; onB
   );
 }
 
-/** On an iPhone, in a browser tab, on the game's own address. */
-const homeless = /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches && window.parent === window;
-
 /** Anything that throws the game away has to be pressed twice. */
 export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boolean; setStats: (on: boolean) => void }) {
   const [open, setOpen] = useState(false);
@@ -226,6 +232,14 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
   const [code, setCode] = useState('');
   const [bad, setBad] = useState(false);
   const { sound, music, shadows, unsaved, game } = engine.state;
+  const [full, setFull] = useState(!!document.fullscreenElement);
+  // There are other ways out of it than the menu.
+  useEffect(() => {
+    const changed = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, []);
+  const fill = (on: boolean) => (on ? document.documentElement.requestFullscreen({ navigationUI: 'hide' }) : document.exitFullscreen()).catch(() => {});
   const close = () => {
     setOpen(false);
     setSure(false);
@@ -258,6 +272,12 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
               <input type="checkbox" checked={shadows} onChange={(e) => engine.setShadows(e.target.checked)} />
               Shadows
             </label>
+            {canFill && (
+              <label className="check">
+                <input type="checkbox" checked={full} onChange={(e) => fill(e.target.checked)} />
+                Full screen
+              </label>
+            )}
             {game.fixed.includes('radio') && (
               <label className="check">
                 <input type="checkbox" checked={music} onChange={(e) => engine.setMusic(e.target.checked)} />
@@ -268,7 +288,7 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
           <p>{unsaved
             ? 'This browser will not keep your game. Copy a save code before you go.'
             : 'The game saves itself. A code moves it to another device, or brings it back if the browser forgets.'}
-            {homeless && ' iPhones forget after a week unless the game is on the home screen.'}</p>
+            {homeless && ' iPhones forget after a week unless the game is on the home screen. That starts a new game, so take a code.'}</p>
           <button onClick={copy}>{copied}</button>
           <div className="paste">
             <textarea value={code} rows={1} placeholder="Paste a code" aria-label="Save code" spellCheck={false}

@@ -95,6 +95,13 @@ Saves and codes from before there were repairs or jawbreakers open as they were,
 on the floor. That works because the jawbreakers come after everything else in `varietiesFor`, and the bake drops them last.
 Saves from before the 54 racks (version 2) keep their money and upgrades and get a fresh earthquake.
 
+## Losing the browser
+
+iPhones only let films fill the screen, so there the way to be rid of the tabs is Share, then Add to Home Screen. The opening
+card says so, before there is a game to lose: **the home screen keeps its own save**, and a save code is how to move one.
+Anything that can fill the screen has a switch for it in the menu instead. `public/manifest.webmanifest` and the icons beside
+it are for the home screen.
+
 ## Sound
 
 Everything is made on the spot, with no recordings. `audio.ts` has the noises and the mixer, with a limiter on the end so that a
