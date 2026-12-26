@@ -2,11 +2,92 @@
 
 export const COUNTS = [500, 1000, 3000, 5000, 8000] as const;
 export const LAYOUTS = ['heaps', 'pile'] as const;
-export type Layout = (typeof LAYOUTS)[number];
-export const LAYOUT_NAMES: Record<Layout, string> = { heaps: 'Heaps of 100', pile: 'One giant pile' };
+/** `bars` is the game so far. The other two are the stress test. */
+export type Layout = 'bars' | (typeof LAYOUTS)[number];
+export const LAYOUT_NAMES: Record<Layout, string> = { bars: 'Bars by hand', heaps: 'Heaps of 100', pile: 'One giant pile' };
 
-/** The room, in metres. Floor at y = 0, centred on the origin. */
-export const ROOM = { halfX: 12, halfZ: 8, wallHeight: 3.2 };
+/** Something solid standing on the floor. */
+export interface Fixture {
+  x: number;
+  z: number;
+  halfX: number;
+  halfZ: number;
+  height: number;
+}
+/** In metres. Floor at y = 0, centred on the origin. */
+export interface Room {
+  halfX: number;
+  halfZ: number;
+  wallHeight: number;
+  start: { x: number; z: number; yaw: number };
+  fixtures: Fixture[];
+  /** Items the basket holds. */
+  capacity: number;
+  /** How far from the eye an item can be grabbed or put down. */
+  reach: number;
+}
+
+/** The stress test's room. */
+export const ROOM: Room = {
+  halfX: 12, halfZ: 8, wallHeight: 3.2, start: { x: -10.9, z: 0, yaw: -Math.PI / 2 }, fixtures: [], capacity: 20, reach: 3.4,
+};
+
+/** The shelf unit in the bars room. A slot is two bars across, five high and three deep. */
+export const SHELF = {
+  x: 0,
+  /** Its front. It faces +z. */
+  front: -2.35,
+  depth: 0.4,
+  height: 2.05,
+  /** Height of the board the bars stand on. */
+  board: 1,
+  slotWidth: 0.31,
+  across: 2,
+  high: 5,
+  deep: 3,
+  /** Which variety each slot takes, left to right. */
+  varieties: [0, 2, 4, 6, 8],
+  /** Steps a bar takes from the hand to its place. */
+  placeSteps: 13,
+  /** How far in front of the shelf walking up to it starts sorting. */
+  dockDistance: 0.75,
+  /** Seconds the camera takes to swing in and out of the sorting view. */
+  dockSeconds: 0.4,
+};
+
+/** Milestone 2: one small room and 150 bars. */
+export const BARS_ROOM: Room = {
+  halfX: 3.5, halfZ: 2.75, wallHeight: 2.8, start: { x: 0, z: 2.2, yaw: 0 }, capacity: 5, reach: 2.5,
+  fixtures: [
+    { x: SHELF.x, z: SHELF.front - SHELF.depth / 2, halfX: 0.83, halfZ: SHELF.depth / 2, height: SHELF.height },
+    { x: 1.9, z: 0.9, halfX: 0.7, halfZ: 0.3, height: 0.95 },
+  ],
+};
+export const BARS = {
+  count: 150,
+  /** Heap centres. What is not in a heap is strewn about. */
+  heaps: [[-2.1, -0.7], [0.1, 0.1], [2.5, -1.2]] as [number, number][],
+  perHeap: 36,
+};
+
+export const roomFor = (layout: Layout) => (layout === 'bars' ? BARS_ROOM : ROOM);
+
+/** The camera looks down by itself at a clump of items just ahead, and levels out after it. */
+export const TILT = {
+  /** Looks for items in a circle this far ahead, this wide. */
+  ahead: 0.95,
+  radius: 0.8,
+  /** Items in it that count as a heap, and how few are left when it stops being one. */
+  enter: 7,
+  leave: 3,
+  level: -0.2,
+  least: -0.45,
+  most: -0.95,
+  /** How fast it turns: the share of the way per second, roughly. */
+  rate: 3.2,
+  /** A thumb that has moved the view this far up or down (radians) has taken over. */
+  takeOver: 0.05,
+};
 
 export const HEAP = {
   /** Items in one heap. Touching bodies wake together, so this caps what one footstep can wake. */
@@ -23,7 +104,6 @@ export const PLAYER = {
   radius: 0.28,
   height: 1.7,
   eye: 1.5,
-  start: { x: -10.9, z: 0, yaw: -Math.PI / 2 },
 };
 
 export const PHYSICS = {
@@ -67,12 +147,8 @@ export const DORMANT = {
 };
 
 export const HANDS = {
-  /** How far from the eye an item can be grabbed or put down, in metres. */
-  reach: 3.4,
   /** How far off a tap can be and still count, in CSS pixels. */
   tapPixels: 44,
-  /** Items the basket holds. The design doc starts at 5 and tops out at 40. */
-  capacity: 20,
   /** Steps an item spends in the air on its way to the basket, and back out of it. */
   grabSteps: 14,
   putSteps: 14,

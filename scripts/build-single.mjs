@@ -28,7 +28,7 @@ const page = await build({
   entryPoints: ['src/main.tsx'],
   jsx: 'automatic',
   loader: { '.woff2': 'dataurl', '.woff': 'empty' },
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' },
   plugins: [swap('spawn', `
     export const spawnWorker = () =>
       new Worker(URL.createObjectURL(new Blob([document.getElementById('worker')!.textContent!], { type: 'text/javascript' })));
@@ -43,7 +43,7 @@ const html = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Aftershock</title>
-<meta name="claude:search" content="Aftershock, a 3D physics stress test for a candy store wrecked by an earthquake. Walk through heaps of up to 8,000 candy bars, gum, taffy and spheres in first person kick them around, pick them up, put them down and use four powers, with a joystick on a phone or WASD on a computer. Shows live frame rate and physics timings, with a benchmark, a ten-minute soak and a results table to copy.">
+<meta name="claude:search" content="Aftershock, a 3D game about tidying a candy store after an earthquake. Hunt 150 scattered candy bars in first person, carry them five at a time, and sort them onto a shelf by dragging each to its slot. Works on phones and computers. The menu also has a physics stress test with up to 8,000 items, four powers, a benchmark and a ten-minute soak.">
 <style>${text(page, '.css')}</style>
 </head>
 <body>

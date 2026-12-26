@@ -1,30 +1,19 @@
 // Drawing. One InstancedMesh per variety, one directional light with no shadows, four walls and a floor.
 import {
-  BoxGeometry, CanvasTexture, CapsuleGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, HemisphereLight,
+  BoxGeometry, CapsuleGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, Group, HemisphereLight,
   IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
-  RepeatWrapping, RingGeometry, SRGBColorSpace, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
+  RepeatWrapping, RingGeometry, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
 } from 'three';
-import { PLAYER, ROOM, VIEW } from '../config.ts';
-import { VARIETIES, type Shape, type Variety } from '../sim/items.ts';
+import { VIEW, type Room } from '../config.ts';
+import { VARIETIES, varietyName, type Shape, type Variety } from '../sim/items.ts';
+import { SLOTS } from '../sim/shelf.ts';
 import { STRIDE } from '../sim/stock.ts';
+import type { Pose } from './camera.ts';
+import { draw2d, paint } from './paint.ts';
 import type { Vec } from './pick.ts';
+import { Ghosts, ShelfView } from './shelf.ts';
 
 const SKY = '#f7e6d3';
-
-function draw2d(width: number, height: number, draw: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  draw(canvas.getContext('2d')!);
-  return canvas;
-}
-
-function paint(width: number, height: number, draw: (g: CanvasRenderingContext2D) => void): CanvasTexture {
-  const texture = new CanvasTexture(draw2d(width, height, draw));
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
 
 /** Stand-in wrappers. Enough to tell varieties apart, and as many textures as the real thing will need. */
 function wrap(g: CanvasRenderingContext2D, { kind, index }: Variety) {
@@ -36,12 +25,7 @@ function wrap(g: CanvasRenderingContext2D, { kind, index }: Variety) {
   g.fillRect(0, 0, 64, 64);
   switch (kind.id) {
     case 'bar':
-      g.fillStyle = dark;
-      g.fillRect(0, 0, 7, 64);
-      g.fillRect(57, 0, 7, 64);
-      g.fillStyle = pale;
-      g.fillRect(16, 20, 32, 24);
-      break;
+      break; // These have names to print. See wrapBar.
     case 'gum':
       g.fillStyle = pale;
       g.fillRect(0, 0, 18, 64);
@@ -73,9 +57,49 @@ function wrap(g: CanvasRenderingContext2D, { kind, index }: Variety) {
   }
 }
 
+/** A bar's wrapper: crimped ends, its name, and a pattern, so colour is never the only clue. */
+function wrapBar(g: CanvasRenderingContext2D, { index }: Variety, name: string) {
+  const hue = index * 36 + 8;
+  const dark = `hsl(${hue} 80% 24%)`;
+  g.fillStyle = `hsl(${hue} 78% 52%)`;
+  g.fillRect(0, 0, 256, 98);
+  g.save();
+  g.globalAlpha = 0.45;
+  g.fillStyle = g.strokeStyle = `hsl(${hue + 40} 92% 72%)`;
+  g.lineWidth = 9;
+  for (let x = 24; x < 250; x += 26) {
+    g.beginPath();
+    switch (Math.floor(index / 2)) {
+      case 0: g.arc(x, 14, 7, 0, 7); g.arc(x, 84, 7, 0, 7); g.fill(); break;
+      case 1: g.moveTo(x - 20, 98); g.lineTo(x + 20, 0); g.stroke(); break;
+      case 2: g.rect(x - 9, 0, 18, 16); g.rect(x - 9, 82, 18, 16); g.fill(); break;
+      case 3: g.moveTo(x - 13, 8); g.lineTo(x, 20); g.lineTo(x + 13, 8); g.moveTo(x - 13, 90); g.lineTo(x, 78); g.lineTo(x + 13, 90); g.stroke(); break;
+      default: g.moveTo(x, 0); g.lineTo(x, 98); g.stroke();
+    }
+  }
+  g.restore();
+  g.fillStyle = '#fff6ea';
+  g.fillRect(24, 24, 208, 50);
+  g.fillStyle = dark;
+  for (let y = 0; y < 98; y += 14) {
+    g.fillRect(0, y, 13, 8);
+    g.fillRect(243, y, 13, 8);
+  }
+  g.font = "700 46px 'Barlow Condensed', sans-serif";
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(name.toUpperCase(), 128, 52, 196);
+}
+
+/** Calls back with the size and the brush for a variety's wrapper. */
+const wrapper = <T>(v: number, use: (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) => T): T =>
+  VARIETIES[v].kind.id === 'bar'
+    ? use(256, 98, (g) => wrapBar(g, VARIETIES[v], varietyName(v)))
+    : use(64, 64, (g) => wrap(g, VARIETIES[v]));
+
 const pictures: string[] = [];
 /** A variety's wrapper as an image, for the basket and the target. */
-export const picture = (v: number) => (pictures[v] ??= draw2d(64, 64, (g) => wrap(g, VARIETIES[v])).toDataURL());
+export const picture = (v: number) => (pictures[v] ??= wrapper(v, draw2d).toDataURL());
 
 function geometryFor(shape: Shape): BufferGeometry {
   switch (shape.kind) {
@@ -131,6 +155,11 @@ export class StoreView {
     new RingGeometry(0.97, 1, 64), new MeshBasicMaterial({ color: '#c22f4b', transparent: true, depthWrite: false }),
   );
   private ringUntil = 0;
+  private room = new Group();
+  private roomIn: Room | null = null;
+  shelf: ShelfView | null = null;
+  private ghosts = new Ghosts();
+  private lastDraw = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -140,18 +169,33 @@ export class StoreView {
     const lamp = new DirectionalLight('#ffffff', 1.5);
     lamp.position.set(3, 8, 2);
     this.scene.add(lamp);
+    // Reaches the fronts of things on the shelf, which the lamp only grazes.
+    const fill = new DirectionalLight('#fff4e4', 1.3);
+    fill.position.set(0, 1, 6);
+    this.scene.add(fill);
     this.camera.rotation.order = 'YXZ';
-    this.buildRoom();
     this.ring.rotation.x = -Math.PI / 2;
     this.ring.visible = false;
     this.dim.visible = false;
     this.dim.frustumCulled = false;
     this.dim.renderOrder = 9;
-    this.scene.add(this.ring, this.dim);
+    this.scene.add(this.ring, this.dim, this.room, this.ghosts.group);
   }
 
-  private buildRoom() {
-    const { halfX, halfZ, wallHeight } = ROOM;
+  private buildRoom(room: Room) {
+    if (this.roomIn === room) return;
+    this.roomIn = room;
+    for (const old of this.room.children) {
+      if (!(old instanceof Mesh)) continue;
+      old.geometry.dispose();
+      old.material.map?.dispose();
+      old.material.dispose();
+    }
+    this.shelf?.dispose();
+    this.shelf = room.fixtures.length ? new ShelfView(room) : null;
+    this.room.clear();
+    if (this.shelf) this.room.add(this.shelf.group);
+    const { halfX, halfZ, wallHeight } = room;
     const tiles = paint(128, 128, (g) => {
       g.fillStyle = '#f3e3cd';
       g.fillRect(0, 0, 128, 128);
@@ -161,9 +205,10 @@ export class StoreView {
     });
     tiles.wrapS = tiles.wrapT = RepeatWrapping;
     tiles.repeat.set(halfX, halfZ);
-    const floor = new Mesh(new PlaneGeometry(halfX * 2, halfZ * 2), new MeshBasicMaterial({ map: tiles }));
+    // In pieces, because two huge triangles do not quite agree on the tiles where they meet.
+    const floor = new Mesh(new PlaneGeometry(halfX * 2, halfZ * 2, 8, 8), new MeshBasicMaterial({ map: tiles }));
     floor.rotation.x = -Math.PI / 2;
-    this.scene.add(floor);
+    this.room.add(floor);
 
     // The light is painted on: darker towards the floor, awning stripes along the top.
     const wall = (length: number, x: number, z: number, turn: number, tint: string) => {
@@ -185,7 +230,7 @@ export class StoreView {
       const mesh = new Mesh(new PlaneGeometry(length, wallHeight), new MeshBasicMaterial({ map: texture }));
       mesh.position.set(x, wallHeight / 2, z);
       mesh.rotation.y = turn;
-      this.scene.add(mesh);
+      this.room.add(mesh);
     };
     wall(halfX * 2, 0, -halfZ, 0, '#d3ebe0');
     wall(halfX * 2, 0, halfZ, Math.PI, '#d3ebe0');
@@ -221,6 +266,22 @@ export class StoreView {
     this.ringUntil = until;
   }
 
+  /** Shows a held item at a place in front of the shelf. */
+  show(item: number, at: Vec) {
+    const v = this.varieties[item];
+    this.ghosts.hold(item, this.geometries.get(VARIETIES[v].kind.shape)!, this.materials[v]!, at);
+  }
+  shownAt(item: number) {
+    return this.ghosts.where(item);
+  }
+  hide(item: number) {
+    this.ghosts.remove(item);
+  }
+  /** Flies a shown item through some places, then hides it. */
+  fly(item: number, points: Vec[], seconds: number, done: () => void) {
+    this.ghosts.fly(item, points, seconds, done);
+  }
+
   /** Where a point on the screen looks, given as -1 to 1 across and up. */
   ray(x: number, y: number): { from: Vec; dir: Vec } {
     this.camera.updateMatrixWorld();
@@ -230,7 +291,10 @@ export class StoreView {
   }
 
   /** Swaps in a new load of items. */
-  stock(varieties: Uint8Array, transforms: Float32Array) {
+  stock(varieties: Uint8Array, transforms: Float32Array, room: Room) {
+    this.buildRoom(room);
+    for (let slot = 0; this.shelf && slot < SLOTS; slot++) this.shelf.label(slot, 0);
+    this.ghosts.clear();
     this.endReveal();
     this.ring.visible = false;
     for (const mesh of this.meshes) {
@@ -247,7 +311,7 @@ export class StoreView {
       const { shape } = variety.kind;
       let geometry = this.geometries.get(shape);
       if (!geometry) this.geometries.set(shape, (geometry = geometryFor(shape)));
-      const material = (this.materials[v] ??= new MeshLambertMaterial({ map: paint(64, 64, (g) => wrap(g, variety)) }));
+      const material = (this.materials[v] ??= new MeshLambertMaterial({ map: wrapper(v, paint) }));
       const mesh = new InstancedMesh(geometry, material, counts[v]);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -282,7 +346,7 @@ export class StoreView {
     this.camera.updateProjectionMatrix();
   }
 
-  draw(player: { x: number; z: number }, yaw: number, pitch: number) {
+  draw(pose: Pose) {
     for (let v = 0; v < this.meshes.length; v++) {
       if (this.high[v] < 0) continue;
       const attribute = this.meshes[v]!.instanceMatrix;
@@ -298,8 +362,16 @@ export class StoreView {
       this.ring.visible = now < this.ringUntil;
       this.ring.material.opacity = Math.min(1, (this.ringUntil - now) / 600);
     }
-    this.camera.position.set(player.x, PLAYER.eye, player.z);
-    this.camera.rotation.set(pitch, yaw, 0);
+    const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
+    this.lastDraw = now;
+    this.shelf?.update(dt);
+    this.ghosts.update(dt);
+    this.camera.position.set(pose.x, pose.y, pose.z);
+    this.camera.rotation.set(pose.pitch, pose.yaw, 0);
+    if (this.camera.fov !== pose.fov) {
+      this.camera.fov = pose.fov;
+      this.camera.updateProjectionMatrix();
+    }
     this.renderer.render(this.scene, this.camera);
   }
 

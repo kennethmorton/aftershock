@@ -1,0 +1,93 @@
+// Where the camera goes when it is not simply on the player's shoulders: the sorting view, the swing
+// in and out of it, and the look down at a heap. Numbers in, numbers out.
+import { PLAYER, SHELF, TILT, VIEW } from '../config.ts';
+import { SLOTS } from '../sim/shelf.ts';
+import { STRIDE } from '../sim/stock.ts';
+
+export interface Pose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  fov: number;
+}
+
+export const eyePose = (player: { x: number; z: number }, yaw: number, pitch: number): Pose =>
+  ({ x: player.x, y: PLAYER.eye, z: player.z, yaw, pitch, fov: VIEW.fov });
+
+/**
+ * Square on to the shelf, as close as fits every slot into the screen. `top` and `bottom` are the
+ * shares of the screen's height that the buttons and the basket cover.
+ */
+export function sortingPose(aspect: number, top: number, bottom: number): Pose {
+  const fov = aspect > 1 ? 40 : 60;
+  const tan = Math.tan((fov * Math.PI) / 360);
+  const pitch = -0.14;
+  const low = SHELF.board - 0.1;
+  const high = SHELF.board + 0.33;
+  const width = SLOTS * SHELF.slotWidth + 0.08;
+  const back = Math.max(width / (2 * tan * aspect), (high - low) / (2 * tan * (1 - top - bottom)));
+  // Slides the view down so the shelf sits in the part of the screen that is not covered.
+  const middle = (low + high) / 2 - (bottom - top) * back * tan;
+  return { x: SHELF.x, y: middle - back * Math.sin(pitch), z: SHELF.front + back * Math.cos(pitch), yaw: 0, pitch, fov };
+}
+
+/** Part way from one pose to another, turning the short way round. */
+export function between(a: Pose, b: Pose, t: number): Pose {
+  const mix = (p: number, q: number) => p + (q - p) * t;
+  const turn = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+  return {
+    x: mix(a.x, b.x), y: mix(a.y, b.y), z: mix(a.z, b.z), yaw: a.yaw + turn * t, pitch: mix(a.pitch, b.pitch), fov: mix(a.fov, b.fov),
+  };
+}
+
+/** Looks down by itself at a heap the player walks up to, and levels out once they have walked on. */
+export class AutoTilt {
+  near = false;
+  private aim: number | null = null;
+  private yielded = false;
+
+  /** Starts over, as if nothing had been looked at yet. */
+  reset() {
+    this.near = this.yielded = false;
+    this.aim = null;
+  }
+
+  /** `dragged` is how far the player has turned the view up or down by hand since the last call. */
+  update(
+    dt: number, player: { x: number; z: number }, yaw: number, pitch: number,
+    poses: Float32Array, walking: boolean, dragged: number,
+  ): number {
+    this.drag = Math.max(0, this.drag + dragged - dt * 0.02);
+    if (this.drag > TILT.takeOver) this.yielded = true;
+    if (walking) this.look(player, yaw, poses);
+    if (this.yielded || this.aim === null) return pitch;
+    return pitch + (this.aim - pitch) * Math.min(1, dt * TILT.rate);
+  }
+  private drag = 0;
+
+  /** Only while walking, so the view holds still for somebody picking a heap apart. */
+  private look(player: { x: number; z: number }, yaw: number, poses: Float32Array) {
+    const cx = player.x - Math.sin(yaw) * TILT.ahead;
+    const cz = player.z - Math.cos(yaw) * TILT.ahead;
+    let count = 0;
+    let sum = 0;
+    for (let o = 0; o < poses.length; o += STRIDE) {
+      // Not the ones in the basket, or up on a shelf.
+      if (poses[o + 1] < 0 || poses[o + 1] > 0.6 || Math.hypot(poses[o] - cx, poses[o + 2] - cz) > TILT.radius) continue;
+      count++;
+      sum += Math.hypot(poses[o] - player.x, poses[o + 2] - player.z);
+    }
+    const near = count >= (this.near ? TILT.leave : TILT.enter);
+    if (near !== this.near) {
+      // A new heap, or the end of this one. Either way the thumb's say in it is over.
+      this.near = near;
+      this.yielded = false;
+      this.drag = 0;
+    }
+    this.aim = near
+      ? Math.min(TILT.least, Math.max(TILT.most, -Math.atan2(PLAYER.eye, sum / count) * 0.9))
+      : TILT.level;
+  }
+}

@@ -1,6 +1,6 @@
 // What the player's hands touch: the crosshair, the basket, the target and the powers.
 import { useState } from 'react';
-import { HANDS, POWERS, type Power } from './config.ts';
+import { POWERS, type Power } from './config.ts';
 import { isPhone, targetName, type Engine } from './engine.ts';
 import { KINDS, VARIETIES, varietyName } from './sim/items.ts';
 import { picture } from './view/scene.ts';
@@ -35,7 +35,7 @@ export function Play({ engine, showPowers }: { engine: Engine; showPowers: boole
               </button>
             ))}
           </div>
-          <button className="tip" onClick={engine.tip}>Tip out<small>{engine.held} of {HANDS.capacity}</small></button>
+          <button className="tip" onClick={engine.tip}>Tip out<small>{engine.held} of {engine.room.capacity}</small></button>
         </div>
       )}
 

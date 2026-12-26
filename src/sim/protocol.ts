@@ -16,6 +16,8 @@ export type ToWorker =
   /** Puts one held item on a surface at a place. */
   | { type: 'put'; item: number; x: number; y: number; z: number }
   | { type: 'tip'; x: number; z: number }
+  /** Puts a held item in a slot of the shelf, setting off from a place. */
+  | { type: 'shelve'; item: number; slot: number; from: [number, number, number] }
   /** Reveal is only drawing, so it never comes here. `target` is a variety. */
   | { type: 'power'; power: Exclude<Power, 'reveal'>; target: number | null; x: number; z: number }
   | { type: 'pause'; on: boolean }
@@ -46,6 +48,8 @@ export interface StepMessage {
 export type FromWorker =
   | StepMessage
   | { type: 'loaded'; run: number; transforms: Float32Array }
+  /** A piece has landed in its slot. `count` is how many that slot now holds. */
+  | { type: 'placed'; run: number; slot: number; count: number }
   /** How many items a power moved. None means it fizzled. */
   | { type: 'cast'; run: number; power: Power; count: number }
   | { type: 'failed'; run: number; message: string };

@@ -3,26 +3,31 @@
 An earthquake has wrecked a candy store and you put it back in order, one section at a
 time. A 3D browser game for phones and computers with thousands of real physics objects.
 
-`docs/DESIGN.md` is the brief, built in milestones, risky parts first. So far there is
-**milestone 1, the stress test**, and on top of it some mechanics to play with: picking up,
-putting down and four powers. There are no shelves, orders or score yet. Milestone 2 waits
-until the object budget has been picked from numbers measured on a real phone.
+`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is
+**milestone 2, bars by hand**: one small room, 150 bars in five varieties, one shelf and a
+basket of five. No upgrades, no coins, no saving yet. It is done when ten minutes of sorting
+on a phone is satisfying as it stands. If it is not, fix the feel or stop here.
 
-## Playing with it
+Milestone 1, the stress test, is still in the menu, with four powers to play with. Its
+question is still open: **the object budget for the whole store has to be picked from numbers
+measured on a real phone before milestone 3.**
+
+## Playing it
 
 | | Phone | Computer |
 |---|---|---|
 | Walk and look | left thumb, right thumb | WASD, mouse |
-| Pick up | tap an item | click |
-| Put down | tap it in the basket, then tap a place | right click |
-| Empty the basket | Tip out | Q |
-| Choose the target | the button at the top | the same, or T for what you are looking at |
-| Powers | the four buttons | 1 to 4 |
+| Pick up | tap a bar | click |
+| Sort | walk up to the shelf with something in the basket | the same |
+| Place | drag a bar to its slot, or tap it and then the slot | the same, with the mouse |
+| Leave the shelf | place everything, or Step back | the same, or S |
 
-**Reveal** shows the target variety through the mess. **Levitate** lifts everything but the
-target out of a circle, and you can grab things out of the air. **Summon** pulls uncovered
-targets into the basket. **Split** sorts the spheres in a circle by colour. Turn off
-**Cooldowns** under **Test rig** to use them as often as you like.
+The camera looks down by itself at a heap you walk up to, until you drag the view up or down.
+It leaves a captured mouse alone. The shelf works in portrait as well as landscape.
+
+In the stress test, tap an item in the basket and then a place to put it down (right click on
+a computer), or tip the whole basket out (Q). **Reveal**, **Levitate**, **Summon** and
+**Split** are the four buttons, or 1 to 4. T targets what you are looking at.
 
 ## Running it
 
@@ -42,7 +47,8 @@ Run `npm run bake` after changing item shapes, the mix, the heaps or anything in
 ## Measuring a phone
 
 1. Turn off Low Power Mode. On an iPhone it caps the browser at 30 FPS.
-2. Open the game, hold the phone sideways and open **Test rig**.
+2. Open the game, hold the phone sideways, and choose **Stress test and powers** in the menu.
+   Then open **Test rig**.
 3. **Run benchmark.** It walks the same path through 500 to 8,000 items in both layouts,
    about five minutes. Leave the page in front; hiding it ends the run. The screen stays on.
 4. Untick **Dormant zones** and run it again. Both sets of rows are kept.
@@ -71,13 +77,17 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/sim/world.ts` | The physics: the room, the player, dormant zones, what sleeps and when. No DOM. |
 | `src/sim/worker.ts` | Runs it at a fixed 60 Hz off the main thread and posts back only what moved. |
 | `src/sim/items.ts`, `stock.ts` | What the candy is, in the full store's proportions, and where it hangs before it falls. |
-| `src/sim/hands.ts` | Grabbing, putting down, and the powers that move things. |
+| `src/sim/hands.ts` | Grabbing, putting down, shelving, and the powers that move things. |
+| `src/sim/shelf.ts` | Where every piece on the shelf goes, and which slot a point belongs to. |
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
+| `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
+| `src/view/shelf.ts` | Draws the shelf and the bar on the end of your finger. |
 | `src/view/scene.ts` | Drawing. One InstancedMesh per variety, 46 of them. |
 | `src/view/controls.ts` | Floating joystick, drag to look, WASD and mouse. |
 | `src/view/pick.ts` | Works out which item a tap meant. |
 | `src/engine.ts` | Ties those together. The benchmark and the soak. |
-| `src/Play.tsx` | The basket, the target and the power buttons. |
+| `src/Sort.tsx` | The game's screen: progress, the basket, dragging out of it, the menu. |
+| `src/Play.tsx` | The stress test's basket, target and power buttons. |
 | `src/App.tsx` | The readout, the panel, the results table. |
 
 ## Things that are easy to break
@@ -100,3 +110,7 @@ All of these were learned the slow way, against Rapier 0.21.
   round end down, it crushes things underneath.
 - **Anything taken out of a heap has to wake what is round it.** Neighbours may be pinned or
   not in physics at all, and those hang in the air where they were. `stir()` brings them back.
+- **Wrappers and labels are painted once,** so the font has to be loaded before the first store
+  is. The engine waits for it, but not for long.
+- **A bar being dragged is a stand-in** drawn by the page. The real one is with the worker, and
+  the stand-in only goes once the real one has turned up in the same place.

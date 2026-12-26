@@ -1,6 +1,6 @@
 // The physics. No DOM and no worker in here, so scripts and tests run the same code the phone does.
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import { DORMANT, PHYSICS, PLAYER, ROOM, WALK } from '../config.ts';
+import { DORMANT, PHYSICS, PLAYER, ROOM, WALK, type Room } from '../config.ts';
 import { VARIETIES, type Shape } from './items.ts';
 import { STRIDE } from './stock.ts';
 
@@ -45,7 +45,8 @@ export class StoreWorld {
   readonly stats: Stats = { bodies: 0, awake: 0 };
   /** Times an item was found inside the floor or a wall and put back. Should be rare. */
   rescued = 0;
-  readonly player = { x: PLAYER.start.x, z: PLAYER.start.z };
+  readonly room: Room;
+  readonly player: { x: number; z: number };
   /** Direction the player wants to go, in world space, length 0 to 1. */
   readonly wish = { x: 0, z: 0 };
   /** Next waypoint of the benchmark walk, or -1 when a person is driving. */
@@ -81,10 +82,13 @@ export class StoreWorld {
   private still: Uint8Array;
   private pos = { x: 0, y: 0, z: 0 };
   /** Where the player's body was last sent. */
-  private pos0 = { x: PLAYER.start.x, z: PLAYER.start.z };
+  private pos0: { x: number; z: number };
   private rot = { x: 0, y: 0, z: 0, w: 1 };
 
-  constructor(varieties: Uint8Array, start: Float32Array, options: { asleep: boolean; dormant: boolean }) {
+  constructor(varieties: Uint8Array, start: Float32Array, options: { asleep: boolean; dormant: boolean; room?: Room }) {
+    const room = (this.room = options.room ?? ROOM);
+    this.player = { x: room.start.x, z: room.start.z };
+    this.pos0 = { ...this.player };
     const count = varieties.length;
     this.count = count;
     this.varieties = varieties;
@@ -130,7 +134,7 @@ export class StoreWorld {
   }
 
   private buildRoom() {
-    const { halfX, halfZ } = ROOM;
+    const { halfX, halfZ, fixtures } = this.room;
     const fixed = (hx: number, hy: number, hz: number, x: number, y: number, z: number) =>
       this.world.createCollider(
         RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(PHYSICS.friction),
@@ -141,6 +145,7 @@ export class StoreWorld {
     fixed(1, 10, halfZ + 2, -halfX - 1, 9, 0);
     fixed(halfX + 2, 10, 1, 0, 9, halfZ + 1);
     fixed(halfX + 2, 10, 1, 0, 9, -halfZ - 1);
+    for (const f of fixtures) fixed(f.halfX, f.height / 2, f.halfZ, f.x, f.height / 2, f.z);
   }
 
   private enter(i: number, ring: number, asleep: boolean) {
@@ -298,9 +303,17 @@ export class StoreWorld {
       p.x += this.wish.x * PLAYER.speed * dt;
       p.z += this.wish.z * PLAYER.speed * dt;
     }
-    // An empty rectangular room needs no more collision than this. Shelves will.
-    const mx = ROOM.halfX - PLAYER.radius - 0.05;
-    const mz = ROOM.halfZ - PLAYER.radius - 0.05;
+    // A round player against upright boxes. Slides along whatever it runs into.
+    for (const f of this.room.fixtures) {
+      const nx = Math.min(f.x + f.halfX, Math.max(f.x - f.halfX, p.x));
+      const nz = Math.min(f.z + f.halfZ, Math.max(f.z - f.halfZ, p.z));
+      const d = Math.hypot(p.x - nx, p.z - nz);
+      if (d >= PLAYER.radius || d === 0) continue;
+      p.x = nx + ((p.x - nx) / d) * PLAYER.radius;
+      p.z = nz + ((p.z - nz) / d) * PLAYER.radius;
+    }
+    const mx = this.room.halfX - PLAYER.radius - 0.05;
+    const mz = this.room.halfZ - PLAYER.radius - 0.05;
     p.x = Math.min(mx, Math.max(-mx, p.x));
     p.z = Math.min(mz, Math.max(-mz, p.z));
     // A body that has been told to move is active, even if it goes nowhere, and that costs time.
@@ -369,16 +382,16 @@ export class StoreWorld {
       const o = i * STRIDE;
       body.translation(pos);
       body.rotation(rot);
-      const lost = pos.y < 0 || Math.abs(pos.x) > ROOM.halfX || Math.abs(pos.z) > ROOM.halfZ;
-      t[o] = lost ? Math.min(ROOM.halfX - 0.05, Math.max(0.05 - ROOM.halfX, pos.x)) : pos.x;
-      t[o + 1] = lost ? Math.max(0.03, pos.y) : pos.y;
-      t[o + 2] = lost ? Math.min(ROOM.halfZ - 0.05, Math.max(0.05 - ROOM.halfZ, pos.z)) : pos.z;
+      const lost = this.unstick(pos);
+      t[o] = pos.x;
+      t[o + 1] = pos.y;
+      t[o + 2] = pos.z;
       t[o + 3] = rot.x;
       t[o + 4] = rot.y;
       t[o + 5] = rot.z;
       t[o + 6] = rot.w;
       if (lost) {
-        // Its middle is inside the floor or a wall. Moving the body back is not enough: once Rapier has
+        // Its middle was inside something solid. Moving the body back is not enough: once Rapier has
         // lost a contact it stays lost, and the item falls again. A new body gets new contacts.
         this.leave(i);
         this.enter(i, LIVE, false);
@@ -397,6 +410,28 @@ export class StoreWorld {
     this.movedCount = n;
     this.stats.awake = awake;
     if (this.steps % PHYSICS.settle.every === 0) this.rest();
+  }
+
+  /** Moves a place out of the floor, the walls and the furniture. Returns whether it was in one of them. */
+  private unstick(p: { x: number; y: number; z: number }): boolean {
+    const { halfX, halfZ, fixtures } = this.room;
+    let stuck = p.y < 0 || Math.abs(p.x) > halfX || Math.abs(p.z) > halfZ;
+    for (const f of fixtures) {
+      const gapX = f.halfX - Math.abs(p.x - f.x);
+      const gapZ = f.halfZ - Math.abs(p.z - f.z);
+      if (gapX <= 0 || gapZ <= 0 || p.y >= f.height) continue;
+      stuck = true;
+      // Out of the nearest side that is not up against a wall.
+      const sideX = f.x + Math.sign(p.x - f.x || 1) * (f.halfX + 0.08);
+      const frontZ = f.z + (Math.abs(f.z) + f.halfZ > halfZ - 0.1 ? -Math.sign(f.z) : Math.sign(p.z - f.z || 1)) * (f.halfZ + 0.08);
+      if (gapX < gapZ) p.x = sideX;
+      else p.z = frontZ;
+    }
+    if (!stuck) return false;
+    p.x = Math.min(halfX - 0.05, Math.max(0.05 - halfX, p.x));
+    p.y = Math.max(0.03, p.y);
+    p.z = Math.min(halfZ - 0.05, Math.max(0.05 - halfZ, p.z));
+    return true;
   }
 
   /** Splits a list of items into groups that could be touching: a flood fill over a grid of cells. */

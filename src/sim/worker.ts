@@ -1,5 +1,5 @@
 // Runs the physics off the main thread at a fixed 60 Hz and posts back only what moved.
-import { PHYSICS } from '../config.ts';
+import { PHYSICS, roomFor } from '../config.ts';
 import { readBake } from './bakes.ts';
 import { Hands } from './hands.ts';
 import { varietiesFor } from './items.ts';
@@ -41,8 +41,8 @@ async function load(message: Load & { run: number }) {
   try {
     const [start] = await Promise.all([bake(message), initPhysics()]);
     if (run !== message.run) return; // Something else was asked for meanwhile.
-    const varieties = varietiesFor(message.count);
-    world = new StoreWorld(varieties, start, { asleep: true, dormant: message.dormant });
+    const varieties = varietiesFor(message.count, message.layout);
+    world = new StoreWorld(varieties, start, { asleep: true, dormant: message.dormant, room: roomFor(message.layout) });
     hands = new Hands(world, varieties);
     // The first step sorts every new body into the broad phase. That is loading, not playing.
     world.step();
@@ -91,7 +91,9 @@ function stepOnce(w: StoreWorld) {
     },
     [buffer],
   );
-  if (hands) hands.basketChanged = false;
+  if (!hands) return;
+  hands.basketChanged = false;
+  for (const piece of hands.placed.splice(0)) post({ type: 'placed', run, ...piece });
 }
 
 self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
@@ -119,6 +121,9 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       break;
     case 'tip':
       hands?.tip(data.x, data.z);
+      break;
+    case 'shelve':
+      hands?.shelve(data.item, data.slot, data.from);
       break;
     case 'power': {
       if (!hands) break;

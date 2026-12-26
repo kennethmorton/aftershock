@@ -1,7 +1,8 @@
 // Picking up, putting down, and the powers that move things. All scripted motion: an item leaves
 // physics, follows a path, and goes back to physics or into the basket at the end. No DOM in here.
-import { HANDS, PHYSICS, POWERS, ROOM } from '../config.ts';
+import { HANDS, PHYSICS, POWERS, SHELF } from '../config.ts';
 import { VARIETIES, extents, rng, sphereColour } from './items.ts';
+import { FACING, PER_SLOT, SLOTS, spot } from './shelf.ts';
 import { STRIDE } from './stock.ts';
 import type { StoreWorld } from './world.ts';
 
@@ -31,6 +32,11 @@ export class Hands {
   readonly basket: number[] = [];
   /** Set when `basket` has changed since somebody last cleared it. */
   basketChanged = false;
+  /** Pieces that have landed on the shelf since somebody last emptied this. */
+  placed: { slot: number; count: number }[] = [];
+  /** How many each slot has been given, and how many have arrived. */
+  private shelf = new Array<number>(SLOTS).fill(0);
+  private landed = new Array<number>(SLOTS).fill(0);
   private world: StoreWorld;
   private varieties: Uint8Array;
   private scripts = new Map<number, Script>();
@@ -44,7 +50,7 @@ export class Hands {
   }
 
   get room() {
-    return HANDS.capacity - this.basket.length - this.incoming;
+    return this.world.room.capacity - this.basket.length - this.incoming;
   }
 
   /** Call once before every world.step(). */
@@ -79,6 +85,39 @@ export class Hands {
     return true;
   }
 
+  /**
+   * Puts a held item on the shelf, starting from wherever the player's finger had it. Only its own
+   * slot takes it. The page turns wrong ones away itself, so it can do it on the spot.
+   */
+  shelve(item: number, slot: number, [x, y, z]: [number, number, number]): boolean {
+    const at = this.basket.indexOf(item);
+    if (at < 0 || SHELF.varieties[slot] !== this.varieties[item] || this.shelf[slot] >= PER_SLOT) return false;
+    this.basket.splice(at, 1);
+    this.basketChanged = true;
+    const [tx, ty, tz] = spot(slot, this.shelf[slot]++);
+    const p = this.pose(item);
+    p.set([x, y, z, ...FACING]);
+    this.world.touch(item);
+    // Swings over to just in front of its place, then goes in with a push.
+    const over = SHELF.placeSteps * 0.7;
+    this.scripts.set(item, {
+      item, age: 0, life: SHELF.placeSteps, loose: false,
+      move: (age, out) => {
+        const u = ease(Math.min(1, age / over));
+        const push = Math.max(0, (age - over) / (SHELF.placeSteps - over)) ** 2;
+        out[0] = x + (tx - x) * u;
+        out[1] = y + (ty + 0.012 * (1 - push) - y) * u + Math.sin(u * Math.PI) * 0.04;
+        out[2] = z + (tz + 0.11 * (1 - push) - z) * u;
+      },
+      end: () => {
+        p.set([tx, ty, tz, ...FACING]);
+        this.world.touch(item);
+        this.placed.push({ slot, count: ++this.landed[slot] });
+      },
+    });
+    return true;
+  }
+
   /** Empties the whole basket onto a place. */
   tip(x: number, z: number): number {
     const near = new Nearby(this.world, x, z, 1);
@@ -86,7 +125,7 @@ export class Hands {
     this.basketChanged = true;
     items.forEach((item, n) => {
       const [dx, dz] = patch(n, 0.13);
-      const [px, pz] = inside(x + dx, z + dz);
+      const [px, pz] = this.inside(x + dx, z + dz);
       this.send(item, px, near.surface(px, pz, 0.09) + this.standing(item) + 0.06, pz, HANDS.putSteps + 6, n * 2);
     });
     return items.length;
@@ -137,7 +176,7 @@ export class Hands {
           const turn = 0.25 * (age / hz);
           const c = Math.cos(turn);
           const s = Math.sin(turn);
-          [p[0], p[2]] = inside(x + (dx * c + dz * s) * swell, z + (dz * c - dx * s) * swell);
+          [p[0], p[2]] = this.inside(x + (dx * c + dz * s) * swell, z + (dz * c - dx * s) * swell);
           p[1] = from[1] * swell * (1 + lift) + 0.12 * Math.min(1, age / up) + lift * height
             + Math.sin(age * 0.06 + beat) * 0.03 * lift;
           spin(from, turn, p);
@@ -167,14 +206,14 @@ export class Hands {
     const counts = new Array<number>(colours).fill(0);
     const rows = Array.from({ length: colours }, (_, c) => {
       const side = (c - (colours - 1) / 2) * 0.5;
-      return inside(player.x + ax * ahead - az * side, player.z + az * ahead + ax * side, 0.3);
+      return this.inside(player.x + ax * ahead - az * side, player.z + az * ahead + ax * side, 0.3);
     });
     const floor = new Nearby(world, player.x + ax * ahead, player.z + az * ahead, 2);
     const moving = new Set(spheres);
     const places = spheres.map((item) => {
       const c = sphereColour(this.varieties[item]);
       const [dx, dz] = patch(counts[c]++, 0.05);
-      const [px, pz] = inside(rows[c][0] + dx, rows[c][1] + dz);
+      const [px, pz] = this.inside(rows[c][0] + dx, rows[c][1] + dz);
       return { item, px, pz, y: floor.surface(px, pz, 0.06, moving) + this.standing(item) + 0.005 };
     });
     for (const { item, px, pz, y } of places) {
@@ -193,6 +232,13 @@ export class Hands {
     return this.world.transforms.subarray(item * STRIDE, (item + 1) * STRIDE);
   }
 
+  /** Keeps a place off the walls. */
+  private inside(x: number, z: number, margin = 0.1): [number, number] {
+    const mx = this.world.room.halfX - margin;
+    const mz = this.world.room.halfZ - margin;
+    return [Math.min(mx, Math.max(-mx, x)), Math.min(mz, Math.max(-mz, z))];
+  }
+
   /** How high an item's middle is when it lies flat. */
   private standing(item: number) {
     const { shape } = VARIETIES[this.varieties[item]].kind;
@@ -207,7 +253,7 @@ export class Hands {
     // Something with nothing round it in physics has nothing round it to disturb.
     if (lying) {
       world.take(item);
-      if (Math.hypot(from[0] - world.player.x, from[2] - world.player.z) < HANDS.reach) world.stir(from[0], from[2], 0.25, 1.5);
+      if (Math.hypot(from[0] - world.player.x, from[2] - world.player.z) < world.room.reach) world.stir(from[0], from[2], 0.25, 1.5);
     }
     this.incoming++;
     this.fly(item, from, () => [world.player.x, 0.95, world.player.z], steps, delay, 0.25, () => {
@@ -258,13 +304,6 @@ export class Hands {
       },
     });
   }
-}
-
-/** Keeps a place off the walls. */
-function inside(x: number, z: number, margin = 0.1): [number, number] {
-  const mx = ROOM.halfX - margin;
-  const mz = ROOM.halfZ - margin;
-  return [Math.min(mx, Math.max(-mx, x)), Math.min(mz, Math.max(-mz, z))];
 }
 
 /** Turns the rotation in `from` about the vertical, into `out`. */

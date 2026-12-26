@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { COUNTS, LAYOUTS, LAYOUT_NAMES, SOAK, VIEW } from './config.ts';
 import { Play } from './Play.tsx';
 import { Engine, budget, isPhone, walkSeconds } from './engine.ts';
+import { Menu, Sort } from './Sort.tsx';
 import { COLUMNS, asMarkdown, inOrder, type Measured, type Row } from './results.ts';
 import type { Stick } from './view/controls.ts';
 
@@ -12,7 +13,10 @@ export function App() {
   useEffect(() => {
     // Module workers, WebGL2 and SIMD are all needed. Anything older gets told so.
     try {
-      setEngine(new Engine(canvas.current!));
+      const made = new Engine(canvas.current!);
+      // For scripts that play the game in a browser. Not in anything that ships.
+      if (import.meta.env.DEV) Object.assign(window, { engine: made });
+      setEngine(made);
     } catch (error) {
       setBroken(error instanceof Error ? error.message : String(error));
     }
@@ -32,7 +36,9 @@ function Hud({ engine }: { engine: Engine }) {
   const state = useSyncExternalStore(engine.subscribe, () => engine.state);
   const [open, setOpen] = useState(false);
   const [showResults, setShowResults] = useState(false);
+  const [stats, setStats] = useState(false);
   const { job, load, readout: r } = state;
+  const { playing } = engine;
 
   // The table opens by itself when a run ends with something in it.
   const wasRunning = useRef(false);
@@ -48,7 +54,7 @@ function Hud({ engine }: { engine: Engine }) {
 
   return (
     <div className="hud">
-      <dl className="readout" aria-label="Performance">
+      {(!playing || stats) && <dl className="readout" aria-label="Performance">
         <Stat name="FPS" value={r.fps.toFixed(0)} bad={r.fps < budget.fps} />
         <Stat name="1% low" value={r.low.toFixed(0)} bad={r.low < budget.low} />
         <Stat name="Step" value={`${r.step.toFixed(1)} ms`} bad={r.step >= budget.step} />
@@ -57,10 +63,10 @@ function Hud({ engine }: { engine: Engine }) {
         <Stat name="Draws" value={String(r.draws)} bad={r.draws >= budget.draws} />
         <Stat name="Speed" value={`${(r.speed * 100).toFixed(0)}%`} bad={r.speed < 0.95} />
         <Stat name="Res" value={`${r.resolution.toFixed(1)}x`} />
-      </dl>
+      </dl>}
 
       <Joystick engine={engine} />
-      {!job && !state.loading && <Play engine={engine} showPowers={!open} />}
+      {!job && !state.loading && (playing ? <Sort engine={engine} /> : <Play engine={engine} showPowers={!open} />)}
 
       {job ? (
         <div className="job" role="status">
@@ -68,7 +74,7 @@ function Hud({ engine }: { engine: Engine }) {
           <progress value={job.progress} max={1} />
           <button onClick={() => engine.cancel()}>Stop</button>
         </div>
-      ) : (
+      ) : playing ? <Menu engine={engine} stats={stats} setStats={setStats} /> : (
         <div className="corner">
           <button className="toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Test rig'}</button>
           {open && (
@@ -119,6 +125,7 @@ function Hud({ engine }: { engine: Engine }) {
               {(state.rows.length > 0 || state.soak.length > 0) && (
                 <button onClick={() => setShowResults(true)}>Results</button>
               )}
+              <button onClick={() => { setOpen(false); engine.startGame(); }}>Back to the candy store</button>
             </div>
           )}
         </div>
@@ -129,13 +136,16 @@ function Hud({ engine }: { engine: Engine }) {
       {state.notice && (
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
-      {!isPhone && !job && !showResults && (
+      {!isPhone && playing && !state.docked && !state.done && !state.loading && (
+        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into the shelf to sort.</p>
+      )}
+      {!isPhone && !playing && !job && !showResults && (
         <p className="hint keys">
           Click to look around, Esc for the mouse. WASD walks. Click grabs, right click puts down, Q tips the basket out.
           T targets what you are looking at. 1 to 4 are powers.
         </p>
       )}
-      <p className="sideways">Turn the phone sideways. Hunting takes two thumbs.</p>
+      {!state.docked && !state.done && <p className="sideways">Turn the phone sideways. Hunting takes two thumbs.</p>}
       {showResults && !job && <Results engine={engine} onClose={() => setShowResults(false)} />}
     </div>
   );

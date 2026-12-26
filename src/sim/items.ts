@@ -1,6 +1,8 @@
 // What is on the floor. Shapes, sizes and the mix, which copies the full store in docs/DESIGN.md
 // so the draw calls and collider types here are the ones the real game will have.
 
+import { SHELF, type Layout } from '../config.ts';
+
 export type Shape =
   | { kind: 'box'; x: number; y: number; z: number }
   | { kind: 'capsule'; radius: number; half: number }
@@ -35,8 +37,14 @@ export const VARIETIES: Variety[] = KINDS.flatMap((kind) =>
   Array.from({ length: kind.varieties }, (_, index) => ({ kind, index })),
 );
 
-/** Placeholder names until the invented brands arrive. */
-export const varietyName = (v: number) => `${VARIETIES[v].kind.name} ${VARIETIES[v].index + 1}`;
+/** All invented. The other kinds get theirs when they get shelves. */
+const BAR_NAMES = [
+  'Rumbler', 'Crumbolt', 'Big Slab', 'Wobblox', 'Faultline', 'Nougatron', 'Caramagma', 'Thudge', 'Epicenter', 'Kaboomel',
+];
+export const varietyName = (v: number) => {
+  const { kind, index } = VARIETIES[v];
+  return kind.id === 'bar' ? BAR_NAMES[index] : `${kind.name} ${index + 1}`;
+};
 
 /** The colour of a sphere, 0 to 4. The two sphere candies share their five colours. */
 export const sphereColour = (v: number) => VARIETIES[v].index % 5;
@@ -62,8 +70,9 @@ export function rng(seed: number): () => number {
   };
 }
 
-/** Which variety each item is: an index into VARIETIES. Fixed by count, so nothing has to be sent. */
-export function varietiesFor(count: number): Uint8Array {
+/** Which variety each item is: an index into VARIETIES. Fixed by the load, so nothing has to be sent. */
+export function varietiesFor(count: number, layout: Layout = 'heaps'): Uint8Array {
+  if (layout === 'bars') return shuffled(Array.from({ length: count }, (_, i) => SHELF.varieties[i % SHELF.varieties.length]), count);
   const total = KINDS.reduce((sum, k) => sum + k.weight, 0);
   const out: number[] = [];
   let first = 0;
@@ -74,8 +83,12 @@ export function varietiesFor(count: number): Uint8Array {
     for (let n = 0; out.length < until; n++) out.push(first + (n % kind.varieties));
     first += kind.varieties;
   }
-  // Shuffled, so every heap is a mix.
-  const random = rng(count);
+  return shuffled(out, count);
+}
+
+/** So every heap is a mix. */
+function shuffled(out: number[], seed: number): Uint8Array {
+  const random = rng(seed);
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];

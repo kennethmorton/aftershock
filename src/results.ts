@@ -51,9 +51,10 @@ export function clearRows() {
   }
 }
 
+const order = (r: Row) => LAYOUTS.findIndex((l) => l === r.layout);
 export const inOrder = (rows: Row[]) =>
   [...rows].sort((a, b) =>
-    Number(a.dormant) - Number(b.dormant) || LAYOUTS.indexOf(a.layout) - LAYOUTS.indexOf(b.layout) || a.count - b.count);
+    Number(a.dormant) - Number(b.dormant) || order(a) - order(b) || a.count - b.count);
 
 export interface Column {
   head: string;

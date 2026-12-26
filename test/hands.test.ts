@@ -73,9 +73,9 @@ test('emptying a heap by hand never leaves pieces hanging', () => {
     while (hands.room > 0) assert.ok(hands.grab(low.shift()!));
     assert.ok(!hands.grab(low[0]), 'took more than the basket holds');
     run(40);
-    assert.equal(hands.basket.length, HANDS.capacity);
+    assert.equal(hands.basket.length, ROOM.capacity);
     tidy();
-    assert.equal(hands.tip(hx - 0.8, hz - 1), HANDS.capacity);
+    assert.equal(hands.tip(hx - 0.8, hz - 1), ROOM.capacity);
     run(80);
     assert.equal(hands.basket.length, 0);
     tidy();

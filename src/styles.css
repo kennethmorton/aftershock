@@ -83,12 +83,49 @@ legend { padding: 0 0 3px; font-size: 14px; }
   position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%;
   background: rgb(255 246 234 / 0.9); border: 2px solid rgb(59 31 43 / 0.7);
 }
-.hud img { display: block; width: 34px; height: 34px; border-radius: 6px; }
+.hud img { display: block; width: 34px; height: 34px; border-radius: 6px; object-fit: contain; }
 .target {
   position: absolute; left: 50%; top: calc(10px + var(--t)); transform: translateX(-50%);
   display: flex; align-items: center; gap: 9px; padding: 4px 12px 4px 6px; text-align: left; white-space: nowrap;
 }
 .target span:only-child { padding-left: 6px; }
+.progress {
+  position: absolute; left: calc(10px + var(--l)); top: calc(10px + var(--t)); padding: 6px 12px 8px; min-width: 130px;
+  border-radius: 8px; background: var(--paper); border: 2px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.progress b { font-size: 21px; }
+.progress progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-color: var(--teal); }
+.readout ~ .progress { left: calc(236px + var(--l)); }
+.panel.menu { width: 240px; }
+
+/* The basket: small and out of the way on a hunt, spread along the bottom at the shelf. */
+.basket {
+  position: absolute; left: 50%; bottom: calc(10px + var(--b)); transform: translateX(-50%);
+  display: grid; grid-template-columns: repeat(5, 74px); gap: 5px; padding: 6px;
+  border-radius: 12px; background: rgb(59 31 43 / 0.55);
+}
+.hud .basket > * { min-height: 0; height: 36px; padding: 3px; border-radius: 7px; border: 2px solid transparent; }
+.basket > span { background: rgb(255 246 234 / 0.16); }
+.hud .basket button { background: var(--paper); pointer-events: none; animation: arrive 0.18s ease-out; }
+.hud .basket img { width: 100%; height: 100%; border-radius: 3px; }
+.hud .basket.docked { width: min(700px, calc(100vw - 20px - var(--l) - var(--r))); grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 8px; }
+.hud .basket.docked > * { height: 66px; padding: 7px 5px; }
+.hud .basket.docked button { pointer-events: auto; touch-action: none; animation: none; cursor: grab; }
+.hud .basket button[aria-pressed='true'] { background: #ffd34d; border-color: var(--red); transform: translateY(-9px); }
+.hud .basket button.out { opacity: 0; }
+@keyframes arrive { from { transform: translateY(-14px) scale(1.15); } }
+.leave { position: absolute; left: 50%; top: calc(10px + var(--t)); transform: translateX(-50%); }
+.faint { opacity: 0.9; }
+/* Up out of the way of the labels. */
+.docked ~ .toast { bottom: auto; top: calc(60px + var(--t)); }
+.done {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 32px));
+  display: grid; gap: 12px; padding: 20px 22px; text-align: center; border-radius: 14px;
+  background: var(--paper); border: 2px solid var(--line);
+}
+.done h1 { font-size: 34px; }
+.done p { font-size: 18px; }
+
 /* Clear of the left thumb on one side and the powers on the other. */
 .tray {
   position: absolute; left: 50%; bottom: calc(10px + var(--b)); transform: translateX(-50%);
@@ -156,5 +193,10 @@ th { position: sticky; top: 0; background: var(--paper); font-weight: 500; }
   .target { left: calc(10px + var(--l)); top: calc(122px + var(--t)); transform: none; }
   .chooser { top: calc(176px + var(--t)); max-height: calc(100% - 190px - var(--t) - var(--b)); }
   .tray { bottom: calc(150px + var(--b)); max-width: calc(100vw - 24px); }
+  .progress, .readout ~ .progress { left: calc(10px + var(--l)); }
+  .readout ~ .progress { top: calc(122px + var(--t)); }
+  .hud .basket { bottom: calc(66px + var(--b)); grid-template-columns: repeat(5, 62px); }
+  .hud .basket.docked { bottom: calc(10px + var(--b)); gap: 5px; }
+  .leave { left: auto; right: calc(90px + var(--r)); transform: none; }
   .toast { bottom: calc(214px + var(--b)); width: max-content; }
 }

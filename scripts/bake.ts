@@ -3,19 +3,20 @@
 // item shapes, the mix, the heaps or the physics numbers.
 //   node scripts/bake.ts              everything
 //   node scripts/bake.ts pile 8000    just one
+//   node scripts/bake.ts bars         the game's room
 import { writeFileSync } from 'node:fs';
-import { COUNTS, LAYOUTS, PHYSICS } from '../src/config.ts';
+import { BARS, COUNTS, LAYOUTS, PHYSICS, roomFor, type Layout } from '../src/config.ts';
 import { varietiesFor } from '../src/sim/items.ts';
 import { bakeName, hang } from '../src/sim/stock.ts';
 import { StoreWorld, initPhysics } from '../src/sim/world.ts';
 
 const [onlyLayout, onlyCount] = process.argv.slice(2);
 await initPhysics();
-for (const layout of LAYOUTS) {
+for (const layout of ['bars', ...LAYOUTS] as Layout[]) {
   if (onlyLayout && layout !== onlyLayout) continue;
-  for (const count of COUNTS) {
+  for (const count of layout === 'bars' ? [BARS.count] : COUNTS) {
     if (onlyCount && count !== Number(onlyCount)) continue;
-    const world = new StoreWorld(varietiesFor(count), hang(count, layout), { asleep: false, dormant: false });
+    const world = new StoreWorld(varietiesFor(count, layout), hang(count, layout), { asleep: false, dormant: false, room: roomFor(layout) });
     let steps = 0;
     let quiet = 0;
     const limit = PHYSICS.hz * 40;

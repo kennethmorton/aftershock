@@ -27,6 +27,10 @@ export class Controls {
   onKey: (code: string) => void = () => {};
   /** Set while the benchmark is driving. */
   locked = false;
+  /** Set at the shelf: no walking or looking, but taps still count, and the mouse is a pointer. */
+  still = false;
+  /** How far the view has been dragged up or down since somebody last set this to zero. */
+  tilted = 0;
 
   private element: HTMLElement;
   private moveId: number | null = null;
@@ -39,7 +43,7 @@ export class Controls {
   /** The browser will not give up the mouse, so it works like a finger instead. */
   private noCapture = false;
   /** It has given up the mouse at least once. */
-  private captured = false;
+  private wasCaptured = false;
 
   constructor(element: HTMLElement) {
     this.element = element;
@@ -76,14 +80,15 @@ export class Controls {
   }
 
   private look(dx: number, dy: number, speed: number) {
-    if (this.locked) return;
+    if (this.locked || this.still) return;
     this.yaw -= dx * speed;
+    this.tilted += Math.abs(dy * speed);
     this.pitch = Math.min(1.2, Math.max(-1.45, this.pitch - dy * speed));
   }
 
   private down = (e: PointerEvent) => {
     const mouse = e.pointerType === 'mouse';
-    if (mouse && !this.noCapture) {
+    if (mouse && !this.noCapture && !this.still) {
       if (this.locked) return;
       if (document.pointerLockElement === this.element) {
         if (e.button === 2) this.onPut();
@@ -92,6 +97,10 @@ export class Controls {
       return;
     }
     if (mouse && e.button === 2) return this.onPut();
+    if (this.still) {
+      this.taps.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp });
+      return;
+    }
     this.taps.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp });
     this.element.setPointerCapture(e.pointerId);
     if (!mouse && e.clientX < window.innerWidth / 2 && this.moveId === null) {
@@ -104,13 +113,18 @@ export class Controls {
     }
   };
 
-  private async capture() {
+  get captured() {
+    return document.pointerLockElement === this.element;
+  }
+
+  /** Takes the mouse, so moving it looks around. */
+  async capture() {
     try {
       await this.element.requestPointerLock();
-      this.captured = true;
+      this.wasCaptured = true;
     } catch {
       // Clicking straight back in after Escape is refused as well, and that is only temporary.
-      if (!this.captured) this.noCapture = true;
+      if (!this.wasCaptured) this.noCapture = true;
     }
   }
 
@@ -145,7 +159,7 @@ export class Controls {
 
   /** Where the player wants to go, in world space, length 0 to 1. */
   wish(): { x: number; z: number } {
-    if (this.locked) return { x: 0, z: 0 };
+    if (this.locked || this.still) return { x: 0, z: 0 };
     const held = (...codes: string[]) => (codes.some((c) => this.keys.has(c)) ? 1 : 0);
     let right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     let ahead = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown');
