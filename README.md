@@ -235,6 +235,8 @@ All of these were learned the slow way, against Rapier 0.21.
 - **A spill of marbles is one big touching group** if you are careless about what counts as touching. They get a real
   distance test (`closeGroups` in `world.ts`), and no ring of pinned ones round the player, or every step wakes all 400.
 - **The bowl is the first jar.** Until it is full, that jar's numbers are the bowl's.
+- **The size of the screen is checked every frame,** not when the browser says that it has changed. iPhones say so too early when
+  they are turned, and the picture ends up stretched.
 - **Shadows are only on the floor,** and share the candy's own list of positions, so they cost draw calls but nothing per piece.
   Each spot is darkened once, by the stencil buffer. The menu can turn them off.
 - **Posters never say what kind of candy a brand is.** That is the puzzle.

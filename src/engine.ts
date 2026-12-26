@@ -191,6 +191,8 @@ export class Engine {
   private carrying = 0;
   /** The look at Gary: when it began, whether the ground is going to move, and what comes after it. */
   private scene: { from: number; quake: boolean; shook: boolean; then: () => void } | null = null;
+  /** What the picture was last made to fit: width, height, and pixels in each. */
+  private shape: [number, number, number] = [0, 0, 0];
   private wakeLock: { release(): Promise<void> } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -211,7 +213,6 @@ export class Engine {
     this.worker = spawnWorker();
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
     this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
-    window.addEventListener('resize', this.resize);
     this.view.shade(this.state.shadows);
     document.addEventListener('visibilitychange', this.visibility);
     window.addEventListener('pagehide', () => this.save());
@@ -1273,6 +1274,7 @@ export class Engine {
     const ms = now - this.lastFrame;
     this.lastFrame = now;
     if (!this.playback || document.hidden) return;
+    this.keepShape();
 
     const wish = this.controls.wish();
     if (wish.x !== this.lastWish.x || wish.z !== this.lastWish.z) {
@@ -1403,10 +1405,17 @@ export class Engine {
     this.sharpness.reset();
     this.resize();
   }
-  private resize = () => {
-    this.sharpness.fit(this.canvas.clientWidth, this.canvas.clientHeight, window.devicePixelRatio || 1);
+  private resize() {
+    this.shape = [this.canvas.clientWidth, this.canvas.clientHeight, window.devicePixelRatio || 1];
+    this.sharpness.fit(...this.shape);
     this.redraw();
-  };
+  }
+  /** Looks for itself every frame. An iPhone being turned says so before the page has its new shape, and then never again. */
+  private keepShape() {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const [wide, high, device] = this.shape;
+    if (w && h && (w !== wide || h !== high || (window.devicePixelRatio || 1) !== device)) this.resize();
+  }
   private redraw() {
     this.view.resize(this.canvas.clientWidth, this.canvas.clientHeight, this.sharpness.ratio);
   }
