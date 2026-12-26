@@ -4,16 +4,18 @@ import {
   IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
   RepeatWrapping, RingGeometry, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
 } from 'three';
-import { SHELVES, VIEW, type Room } from '../config.ts';
-import { KINDS, VARIETIES, type Kind, type Shape } from '../sim/items.ts';
+import { SHELVES, VIEW, type Job, type Repair, type Room } from '../config.ts';
+import { KINDS, VARIETIES, rng, type Kind, type Shape } from '../sim/items.ts';
 import { toWorld, upright } from '../sim/shelf.ts';
 import { STRIDE } from '../sim/stock.ts';
 import { Atlas } from './atlas.ts';
 import type { Pose } from './camera.ts';
-import { decorate } from './decor.ts';
+import { decorate, type Fixed } from './decor.ts';
+import { Fittings } from './fittings.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
 import { Compass, Ghosts, Racks, dispose, furniture, rackSigns } from './shelf.ts';
+import { Tags } from './tags.ts';
 import { wrapperSheet, wrapperTexture } from './wrappers.ts';
 
 const SKY = '#f7e6d3';
@@ -122,8 +124,15 @@ export class StoreView {
     new RingGeometry(0.97, 1, 64), new MeshBasicMaterial({ color: '#c22f4b', transparent: true, depthWrite: false }),
   );
   private ringUntil = 0;
+  /** Everything that repairs change, which is most of what is not candy. Made again after each of them. */
   private room = new Group();
   private roomIn: Room | null = null;
+  private fittings: Fittings | null = null;
+  private tags = new Tags();
+  /** What the player has, for the tags to go by. */
+  money = 0;
+  private sky = new HemisphereLight('#fff8ee', '#b98f80', 2.4);
+  private lamp = new DirectionalLight('#ffffff', 1.5);
   /** What changes on the racks. There are none in the stress test. */
   racks: Racks | null = null;
   private dockedAt = 0;
@@ -137,10 +146,8 @@ export class StoreView {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.scene.background = new Color(SKY);
     this.scene.fog = new Fog(SKY, 14, 34);
-    this.scene.add(new HemisphereLight('#fff8ee', '#b98f80', 2.4));
-    const lamp = new DirectionalLight('#ffffff', 1.5);
-    lamp.position.set(3, 8, 2);
-    this.scene.add(lamp);
+    this.lamp.position.set(3, 8, 2);
+    this.scene.add(this.sky, this.lamp);
     this.scene.add(this.fill);
     this.camera.rotation.order = 'YXZ';
     this.ring.rotation.x = -Math.PI / 2;
@@ -148,21 +155,47 @@ export class StoreView {
     this.dim.visible = false;
     this.dim.frustumCulled = false;
     this.dim.renderOrder = 9;
-    this.scene.add(this.ring, this.dim, this.room, this.ghosts.group, this.compass.group);
+    this.scene.add(this.ring, this.dim, this.room, this.tags.mesh, this.ghosts.group, this.compass.group);
+    this.tags.mesh.visible = false;
   }
 
-  private buildRoom(room: Room) {
-    if (this.roomIn === room) return;
+  private dressed = '';
+  private buildRoom(room: Room, done: Repair[], left: Job[]) {
+    if (this.roomIn === room) {
+      if (this.dressed !== [...done].sort().join()) this.dress(done, left);
+      return;
+    }
     this.roomIn = room;
+    if (this.racks) {
+      this.scene.remove(this.racks.group);
+      dispose(this.racks.group);
+    }
+    this.racks = room.fixtures.length ? new Racks(this.renderer) : null;
+    if (this.racks) this.scene.add(this.racks.group);
+    this.dress(done, left);
+  }
+
+  /** Does the place up, or not, going by what has been mended, and hangs a tag on what can be paid for next. */
+  dress(done: Repair[], left: Job[]) {
+    this.dressed = [...done].sort().join();
+    const room = this.roomIn!;
+    const fixed: Fixed = new Set(done);
     dispose(this.room);
     this.room.clear();
-    this.racks = room.fixtures.length ? new Racks(this.renderer) : null;
+    this.fittings = null;
+    // The stress test has nothing in it to be broken.
+    const lit = !this.racks || fixed.has('lights');
+    const painted = !this.racks || fixed.has('paint');
     if (this.racks) {
       const atlas = new Atlas();
       rackSigns(atlas);
-      decorate(atlas, room);
-      this.room.add(furniture(room), atlas.build(), this.racks.group);
+      decorate(atlas, room, fixed);
+      this.fittings = new Fittings(fixed, room.wallHeight, room.fixtures.find((f) => f.look === 'bear'));
+      this.room.add(furniture(room, fixed), atlas.build());
     }
+    this.tags.hang(left, room.wallHeight);
+    this.sky.intensity = lit ? 2.4 : 2;
+    this.lamp.intensity = lit ? 1.5 : 1.15;
     const { halfX, halfZ, wallHeight } = room;
     const tiles = paint(512, 512, (g) => {
       g.fillStyle = '#f3e3cd';
@@ -185,15 +218,30 @@ export class StoreView {
     this.room.add(floor);
 
     if (this.racks) {
-      const panels = paint(256, 256, (g) => {
-        g.fillStyle = '#fbeedd';
-        g.fillRect(0, 0, 256, 256);
-        g.strokeStyle = '#e2cfb8';
-        g.lineWidth = 9;
-        g.strokeRect(0, 0, 256, 256);
+      const good = fixed.has('ceiling');
+      // Eight panels by eight, so that the stains do not repeat within sight of each other.
+      const panels = paint(1024, 1024, (g) => {
+        g.fillStyle = good ? '#fbeedd' : '#d9cbb9';
+        g.fillRect(0, 0, 1024, 1024);
+        if (!good) {
+          // Something has been dripping.
+          const random = rng(31);
+          g.fillStyle = 'rgb(150 116 84 / 0.2)';
+          for (let i = 0; i < 13; i++) {
+            const [x, y] = [100 + random() * 824, 100 + random() * 824];
+            for (let j = 0; j < 4; j++) {
+              g.beginPath();
+              g.arc(x + (random() - 0.5) * 80, y + (random() - 0.5) * 80, 14 + random() * 36, 0, Math.PI * 2);
+              g.fill();
+            }
+          }
+        }
+        g.strokeStyle = good ? '#e2cfb8' : '#a8978a';
+        g.lineWidth = 4.5;
+        for (let x = 0; x < 8; x++) for (let y = 0; y < 8; y++) g.strokeRect(x * 128, y * 128, 128, 128);
       });
       panels.wrapS = panels.wrapT = RepeatWrapping;
-      panels.repeat.set(halfX * 2, halfZ * 2);
+      panels.repeat.set(halfX / 4, halfZ / 4);
       const ceiling = new Mesh(new PlaneGeometry(halfX * 2, halfZ * 2, 8, 8), new MeshBasicMaterial({ map: panels }));
       ceiling.rotation.x = Math.PI / 2;
       ceiling.position.y = wallHeight;
@@ -206,14 +254,14 @@ export class StoreView {
         g.scale(4, 4);
         const shade = g.createLinearGradient(0, 0, 0, 256);
         shade.addColorStop(0, tint);
-        shade.addColorStop(1, '#a9cbbd');
+        shade.addColorStop(1, painted ? '#a9cbbd' : '#8f897f');
         g.fillStyle = shade;
         g.fillRect(0, 0, 64, 256);
-        g.fillStyle = '#fff6ea';
+        g.fillStyle = painted ? '#fff6ea' : '#cfc5b8';
         g.fillRect(0, 0, 64, 40);
-        g.fillStyle = '#d8485f';
+        g.fillStyle = painted ? '#d8485f' : '#927572';
         g.fillRect(0, 0, 32, 40);
-        g.fillStyle = '#7d4a3c';
+        g.fillStyle = painted ? '#7d4a3c' : '#6b5a52';
         g.fillRect(0, 240, 64, 16);
       });
       texture.wrapS = RepeatWrapping;
@@ -223,10 +271,22 @@ export class StoreView {
       mesh.rotation.y = turn;
       this.room.add(mesh);
     };
-    wall(halfX * 2, 0, -halfZ, 0, '#d3ebe0');
-    wall(halfX * 2, 0, halfZ, Math.PI, '#d3ebe0');
-    wall(halfZ * 2, -halfX, 0, Math.PI / 2, '#c6e3d7');
-    wall(halfZ * 2, halfX, 0, -Math.PI / 2, '#c6e3d7');
+    wall(halfX * 2, 0, -halfZ, 0, painted ? '#d3ebe0' : '#bdb6a9');
+    wall(halfX * 2, 0, halfZ, Math.PI, painted ? '#d3ebe0' : '#bdb6a9');
+    wall(halfZ * 2, -halfX, 0, Math.PI / 2, painted ? '#c6e3d7' : '#b1aa9d');
+    wall(halfZ * 2, halfX, 0, -Math.PI / 2, painted ? '#c6e3d7' : '#b1aa9d');
+    if (!lit) {
+      // The light is painted on, so when it is out everything flat has to be told.
+      this.room.traverse((o) => o instanceof Mesh && o.material instanceof MeshBasicMaterial && o.material.color.set('#c3bcc6'));
+    }
+    if (this.fittings) this.room.add(this.fittings.group);
+  }
+  /** Gary's hat: whether he has it, and whether it has slipped. */
+  wear(on: boolean, crooked: boolean) {
+    this.fittings?.wear(on, crooked);
+  }
+  knockHat() {
+    this.fittings?.knock();
   }
 
   /** Shows every item of a variety through whatever is on top of it. Times are performance.now(). */
@@ -326,8 +386,8 @@ export class StoreView {
   }
 
   /** Swaps in a new load of items. */
-  stock(varieties: Uint8Array, transforms: Float32Array, room: Room) {
-    this.buildRoom(room);
+  stock(varieties: Uint8Array, transforms: Float32Array, room: Room, done: Repair[], left: Job[]) {
+    this.buildRoom(room, done, left);
     this.ghosts.clear();
     this.radar(null, 0);
     this.compass.point([], null);
@@ -403,6 +463,8 @@ export class StoreView {
     const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
     this.lastDraw = now;
     this.racks?.update(dt, now);
+    this.fittings?.update(now);
+    this.tags.update(now, this.money, pose.near < 0.1);
     this.outline.uniforms.time.value = now / 1000;
     this.outline.uniforms.player.value.set(player.x, 0, player.z);
     this.ghosts.update(dt);

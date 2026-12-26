@@ -1,6 +1,6 @@
 // The rules: which slot takes what, what a piece pays, what upgrades cost, the goals, and what a saved
 // game looks like. No DOM.
-import { GOALS, MONEY, SHELVES, STACK, UPGRADES, type Stat, type Upgrade } from './config.ts';
+import { GOALS, HAT, MONEY, RATING, REPAIRS, SHELVES, STACK, UPGRADES, type Job, type Repair, type Stat, type Upgrade } from './config.ts';
 import { HELD, SHELVED, fits } from './sim/hands.ts';
 import { STORE_COUNT, VARIETIES, kindOf, slotful, varietiesFor } from './sim/items.ts';
 import { SLOTS, kindAt, slotsOf } from './sim/shelf.ts';
@@ -29,6 +29,9 @@ export interface Progress {
   money: number;
   /** Levels bought. */
   levels: Record<Upgrade, number>;
+  /** What has been put right since the earthquake, and whether Gary has his hat. */
+  fixed: Repair[];
+  hat: boolean;
   /** The variety each slot belongs to, or -1 while nobody knows. */
   claims: number[];
   /** Pieces in each slot. */
@@ -46,7 +49,7 @@ const levels = (of: (u: Upgrade) => number) => Object.fromEntries(TRACKS.map((u)
 const tally = (of: (c: keyof Tally) => number) => Object.fromEntries(COUNTED.map((c) => [c, of(c)])) as unknown as Tally;
 
 export const newGame = (): Progress => ({
-  money: 0, levels: levels(() => 0), claims: SLOTS.map(() => -1), counts: SLOTS.map(() => 0), tally: tally(() => 0),
+  money: 0, levels: levels(() => 0), fixed: [], hat: false, claims: SLOTS.map(() => -1), counts: SLOTS.map(() => 0), tally: tally(() => 0),
   paid: [], seconds: 0,
 });
 
@@ -86,6 +89,39 @@ export function best(p: Progress, variety: number): number[] {
   return own.length ? own : all;
 }
 
+// Repairs
+
+/** What can be paid for now: everything still broken, but only the next part of Gary. */
+export const repairsLeft = (p: Progress): Job[] => {
+  const left = REPAIRS.filter(({ id }) => !p.fixed.includes(id));
+  const next = left.find(({ id }) => id.startsWith('gary'));
+  return left.filter((job) => job === next || !job.id.startsWith('gary'));
+};
+export const canFix = (p: Progress, id: Repair) => repairsLeft(p).some((job) => job.id === id && job.price <= p.money);
+export function fix(p: Progress, id: Repair): Progress {
+  if (!canFix(p, id)) return p;
+  return { ...p, money: p.money - REPAIRS.find((job) => job.id === id)!.price, fixed: [...p.fixed, id] };
+}
+/** How many of his three parts Gary has back. */
+export const garyParts = (p: Progress) => p.fixed.filter((id) => id.startsWith('gary')).length;
+/** He needs a head for it. */
+export const canBuyHat = (p: Progress) => !p.hat && garyParts(p) === 3 && p.money >= HAT.price;
+export const buyHat = (p: Progress): Progress => (canBuyHat(p) ? { ...p, hat: true, money: p.money - HAT.price } : p);
+
+/** What a piece and a full slot pay. A store that looks better charges more. */
+export const rates = (p: Progress) => ({
+  piece: MONEY.piece + RATING.piece * Math.floor(p.fixed.length / RATING.repairsPerStar),
+  slot: MONEY.slot + RATING.slot * p.fixed.length,
+});
+/**
+ * The insurance. With every piece on the racks there is no more money to be had, so it makes up whatever
+ * is missing for the rest of the repairs and the hat. Nobody gets stuck with half a bear.
+ */
+export function insured(p: Progress): Progress {
+  const owed = REPAIRS.reduce((sum, { id, price }) => sum + (p.fixed.includes(id) ? 0 : price), p.hat ? 0 : HAT.price);
+  return allDone(p) && p.money < owed ? { ...p, money: owed } : p;
+}
+
 export interface Payment {
   progress: Progress;
   money: number;
@@ -102,7 +138,8 @@ export function pay(p: Progress, slot: number, variety: number, count: number, h
   const next = { ...p, counts, claims, tally: counted };
   const full = isFull(next, slot);
   const whole = full && shelfDone(next, SLOTS[slot].shelf);
-  const money = MONEY.piece + (claim ? MONEY.claim : 0) + (full ? MONEY.slot : 0) + (whole ? MONEY.shelf : 0);
+  const rate = rates(p);
+  const money = rate.piece + (claim ? MONEY.claim : 0) + (full ? rate.slot : 0) + (whole ? MONEY.shelf : 0);
   return {
     progress: { ...next, money: p.money + money }, money,
     finished: whole ? 'shelf' : full ? 'slot' : claim ? 'claim' : 'piece',
@@ -120,6 +157,10 @@ export function statOf(p: Progress, stat: Stat): number {
     case 'opened': return SHELVES.filter((_, shelf) => isOpen(p, shelf)).length;
     case 'shelves': return SHELVES.filter((_, shelf) => shelfDone(p, shelf)).length;
     case 'bought': return TRACKS.reduce((sum, u) => sum + p.levels[u], 0);
+    case 'spent': return statOf(p, 'bought') + p.fixed.length;
+    case 'fixed': return p.fixed.length;
+    case 'gary': return garyParts(p);
+    case 'hat': return p.hat ? 1 : 0;
     default: return stat in STACK ? p.counts.reduce((sum, n, slot) => sum + (kindAt(slot) === stat ? n : 0), 0) : p.tally[stat as keyof Tally];
   }
 }
@@ -185,6 +226,15 @@ export function read(text: string | null): Saved | null {
   }
 }
 
+/** Repairs that can really have been made. A save from before there were any has none, and keeps its shelves. */
+function fixedIn(s: Partial<Progress>): Pick<Progress, 'fixed' | 'hat'> {
+  const said = Array.isArray(s.fixed) ? s.fixed : [];
+  const parts = ['gary1', 'gary2', 'gary3'];
+  const whole = parts.findIndex((id) => !said.includes(id as Repair));
+  const lost = whole < 0 ? [] : parts.slice(whole);
+  const fixed = [...new Set(said)].filter((id) => REPAIRS.some((job) => job.id === id) && !lost.includes(id));
+  return { fixed, hat: !!s.hat && !lost.length };
+}
 const whole = (n: unknown, most: number) => Math.min(most, Math.max(0, Math.floor(Number(n)) || 0));
 const boughtIn = (s: Partial<Progress>) => levels((u) => whole(s.levels?.[u], UPGRADES[u].prices.length));
 
@@ -223,7 +273,7 @@ function checked(s: Partial<Progress>, where: Uint8Array, poses: Float32Array | 
   return {
     where, poses, loose, claims, counts,
     progress: {
-      money: whole(s.money, 1e6), levels: boughtIn(s), claims, counts,
+      money: whole(s.money, 1e6), levels: boughtIn(s), ...fixedIn(s), claims, counts,
       tally: tally((c) => whole(s.tally?.[c], 1e7)), seconds: whole(s.seconds, 1e7),
       paid: [...new Set(s.paid ?? [])].filter((goal) => GOALS[goal]),
     },
@@ -231,6 +281,9 @@ function checked(s: Partial<Progress>, where: Uint8Array, poses: Float32Array | 
 }
 
 const PREFIX = 'AFTERSHOCK3-';
+/** The repairs and the hat are bits too, at the far end of the ones for goals, where older codes have noughts. */
+const FIXED_AT = 112;
+const HAT_AT = 127;
 /** The numbers in a code, then a byte per level, a byte and a half per slot, a bit per goal, and a bit per piece. */
 const numbers = (p: Progress) => [p.money, p.seconds, ...COUNTED.map((c) => p.tally[c])];
 const PARTS = { check: 2, numbers: (2 + COUNTED.length) * 4, levels: TRACKS.length, claims: SLOTS.length, counts: Math.ceil(SLOTS.length / 2), goals: 16, pieces: Math.ceil(STORE_COUNT / 8) };
@@ -258,6 +311,8 @@ export function toCode(p: Progress, where: Uint8Array): string {
   p.counts.forEach((n, slot) => (bytes[at + (slot >> 1)] |= n << ((slot & 1) * 4)));
   at += PARTS.counts;
   for (const goal of p.paid) setBit(bytes, at, goal);
+  REPAIRS.forEach(({ id }, n) => p.fixed.includes(id) && setBit(bytes, at, FIXED_AT + n));
+  if (p.hat) setBit(bytes, at, HAT_AT);
   at += PARTS.goals;
   where.forEach((place, i) => place === SHELVED && setBit(bytes, at, i));
   view.setUint16(0, sumOf(bytes.subarray(PARTS.check)));
@@ -281,9 +336,11 @@ export function fromCode(code: string): Saved | null {
     const counts = SLOTS.map((_, slot) => (bytes[at + (slot >> 1)] >> ((slot & 1) * 4)) & 15);
     at += PARTS.counts;
     const paid = GOALS.flatMap((_, goal) => (getBit(bytes, at, goal) ? [goal] : []));
+    const fixed = REPAIRS.flatMap(({ id }, n) => (getBit(bytes, at, FIXED_AT + n) ? [id] : []));
+    const hat = !!getBit(bytes, at, HAT_AT);
     at += PARTS.goals;
     const where = Uint8Array.from({ length: STORE_COUNT }, (_, i) => (getBit(bytes, at, i) ? SHELVED : 0));
-    return checked({ money, seconds, tally: counted, levels: bought, claims, counts, paid }, where, null, true);
+    return checked({ money, seconds, tally: counted, levels: bought, fixed, hat, claims, counts, paid }, where, null, true);
   } catch {
     return null;
   }

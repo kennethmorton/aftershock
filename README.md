@@ -5,7 +5,7 @@ An earthquake has wrecked a candy store and you put it back in order. A 3D brows
 `docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 4,
 changed after two rounds of playtests**: 3,262 packaged pieces in 84 brands of seven kinds, 54 racks
 with 322 slots, in a store with aisles, corners and things on the walls, plus money, goals, nine
-upgrades and saving. The loose candy and the jars come later. Of the three wands in the brief,
+upgrades, fifteen repairs and saving. The loose candy and the jars come later. Of the three wands in the brief,
 Levitate became the magnet, and Reveal and Summon are the X-ray and "Come here" at the register.
 
 Milestone 1, the stress test, is still in the menu. Its question is still open: **the store's
@@ -33,6 +33,16 @@ shelf, outlining more of the same, being pointed to the right shelf, the magnet,
 everything, and calling it over. Those last two and the outline look for whatever was picked up last.
 Tapping a label on a rack changes that, which is how to find the last few of something.
 
+**The store is broken too.** Each thing in `REPAIRS` has a price tag hanging by it, and is paid for on the
+spot. Every repair puts $1 on what a full slot pays, and every third one is a star, which puts $1 on every
+piece. So money goes on being faster now or on earning more later. Gary comes back in three parts, in order.
+Then the register will sell him a golden top hat, which does nothing. When the last piece is put away
+there is a small aftershock, and the hat slips.
+
+Prices are balanced so that somebody who always buys the cheapest thing gets the hat with a few percent
+of the candy to go. A test plays that through. Somebody who never repairs anything could not afford it all by the end,
+so when the last piece goes in, the insurance pays whatever is missing (`insured` in `src/game.ts`).
+
 | | Phone | Computer |
 |---|---|---|
 | Walk and look | left thumb, right thumb | WASD, mouse |
@@ -43,6 +53,7 @@ Tapping a label on a rack changes that, which is how to find the last few of som
 | Leave the shelf | empty the basket, or Step back | the same, or S |
 | Tip the basket out | Tip out. With a piece tapped, Drop it | Q |
 | Spend money | walk up to the register | the same, then E |
+| Fix something | walk up to its price tag, then the button, or tap the tag | the same, or E |
 | See the goals | tap the goal, top left | the same, or G |
 | Magnet, X-ray, Summon, once bought | the buttons | F, R, C |
 
@@ -59,13 +70,15 @@ The game saves after every trip to a shelf, after spending, and when the page is
 goes in local storage and not IndexedDB, which the brief asked for, because it has to be written
 before a phone finishes closing the page. A save is about 60 KB and has every piece where it lay.
 
-A save code is about 1,300 characters. It has the money, the upgrades, the goals, which slot is whose
+A save code is about 1,300 characters. It has the money, the upgrades, the repairs, the goals, which slot is whose
 and what is on the shelves, but not where the rest was lying, so that goes back to where the
 earthquake left it.
 
 Both name pieces, slots and goals by number. **Changing the stock, the shelves or their order
 (`SHELVES`, `STACK`, `KINDS`, `varietiesFor`) breaks every saved game,** so bump `VERSION` and
-`PREFIX` in `src/game.ts`. New goals are safe at the end of `GOALS` and nowhere else.
+`PREFIX` in `src/game.ts`. New goals are safe at the end of `GOALS` and nowhere else; the last thing in each says which goal it is
+suggested after. New repairs go at the end of `BROKEN`, and there is no room for a sixteenth.
+Saves and codes from before there were repairs open as they were, with everything broken.
 Saves from before the 54 racks (version 2) keep their money and upgrades and get a fresh earthquake.
 
 ## Sharpness
@@ -126,11 +139,14 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/sim/items.ts`, `stock.ts` | What the candy is, in the full store's proportions, and where it hangs before it falls. |
 | `src/sim/hands.ts` | Grabbing, putting down, shelving, and the powers that move things. |
 | `src/sim/sight.ts` | What the furniture gets in the way of. |
-| `src/game.ts` | Claims, money, goals, prices, saves and save codes. |
+| `src/game.ts` | Claims, money, repairs, goals, prices, saves and save codes. |
 | `src/sim/shelf.ts` | Where every piece on the shelves goes, and which slot a point belongs to. |
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
 | `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
 | `src/view/decor.ts` | The posters, the murals, what is painted on the floor and ceiling, and Gary. |
+| `src/view/tags.ts` | The price tags. |
+| `src/view/fittings.ts` | What moves by itself: dying lamps, the disco floor, the hat. |
+| `src/view/radio.ts` | The one song. |
 | `src/view/atlas.ts` | Puts all of those, and the signs on the racks, on one texture and in one draw call. |
 | `src/view/sharpness.ts` | How many pixels to draw. |
 | `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
@@ -183,3 +199,8 @@ All of these were learned the slow way, against Rapier 0.21.
 - **Anything new on the floor is a fixture in `STORE`,** so it needs a new bake, and it must not stand
   where people sort. The tests check that every rack can still be walked up to.
 - **Posters never say what kind of candy a brand is.** That is the puzzle.
+- **A repair draws the whole room again** (`dress` in `scene.ts`), because nearly all of it is one shape and one
+  picture. That is a noticeable pause on a phone, and the white blink is there to cover it. Do not do it for anything that
+  happens often.
+- **Repairs only change how things look.** The furniture stays where it is, so the bakes and the saves still fit.
+- **Lamps and floor tiles change slowly on purpose,** and hold still for anybody who has asked for less motion.

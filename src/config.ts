@@ -157,6 +157,49 @@ export const MONEY = {
   /** For every piece in its slot, then on top of that for the first in a slot, a full slot and a full rack. */
   piece: 1, claim: 3, slot: 6, shelf: 25,
 };
+
+/**
+ * What the earthquake broke. Each has a price tag hanging by it, at x, y, z, and is paid for on the spot.
+ * New ones go at the end, because save codes know them by number, and this is all there is room for.
+ * Gary comes back in the order that his parts are in here.
+ */
+const BROKEN = [
+  { id: 'floor', name: 'Floor', does: 'Fill in the cracks', done: 'The floor is flat again. Mostly.', price: 25, x: 0.9, y: 1.45, z: 3.4 },
+  { id: 'lights', name: 'Lights', does: 'Fix the lights', done: 'Let there be fluorescent light.', price: 40, x: -4, y: 1.6, z: 6.3 },
+  { id: 'door', name: 'Door', does: 'Hang the door back up', done: 'It is a door again.', price: 60, x: 4.2, y: 1.5, z: 7.6 },
+  { id: 'gary1', name: 'Gary', does: 'Stand Gary up', done: 'Gary is on his feet. His head is not on his neck.', price: 110, x: 0.85, y: 1.5, z: -0.75 },
+  { id: 'gumballs', name: 'Gumballs', does: 'Refill the gumball machines', done: 'Full of gumballs. No, you cannot.', price: 160, x: -2.3, y: 1.7, z: 7 },
+  { id: 'signs', name: 'Signs', does: 'Fix the signs and posters', done: 'Everything hangs straight and is still wrong.', price: 220, x: -3.1, y: 1.6, z: 2.7 },
+  { id: 'paint', name: 'Paint', does: 'Paint the walls', done: 'It smells of mint and solvent.', price: 300, x: -7.8, y: 1.6, z: 7.5 },
+  { id: 'window', name: 'Window', does: 'Put new glass in', done: 'You can see outside. It is not better there.', price: 400, x: 0, y: 1.6, z: -7.5 },
+  { id: 'ceiling', name: 'Ceiling', does: 'Patch the ceiling', done: 'The sky is where it belongs.', price: 500, x: -5.5, y: 1.6, z: 0.5 },
+  { id: 'gary2', name: 'Gary', does: 'Give Gary his arms back', done: 'He is waving. He does not know who at.', price: 650, x: 0.85, y: 1.5, z: -0.75 },
+  { id: 'mural', name: 'Mural', does: 'Touch up the mural', done: 'Good as new, and as subtle.', price: 800, x: -9.5, y: 1.6, z: 0.15 },
+  { id: 'neon', name: 'Neon', does: 'Plug the neon in', done: 'You can feel it in your teeth.', price: 950, x: 5.5, y: 1.6, z: 6 },
+  { id: 'radio', name: 'Radio', does: 'Fix the radio', done: 'It knows one song.', price: 1100, x: -1.3, y: 1.75, z: 2.7 },
+  { id: 'disco', name: 'Disco', does: 'Fix the disco floor', done: 'Nobody asked for this.', price: 1250, x: 0, y: 1.5, z: 1.1 },
+  { id: 'gary3', name: 'Gary', does: 'Put Gary\'s head back on', done: 'He saw everything.', price: 1500, x: 0.85, y: 1.5, z: -0.75 },
+] as const;
+export type Repair = (typeof BROKEN)[number]['id'];
+export interface Job {
+  id: Repair;
+  /** On the tag, on the button, and said once it is done. */
+  name: string;
+  does: string;
+  done: string;
+  price: number;
+  x: number;
+  y: number;
+  z: number;
+}
+export const REPAIRS: readonly Job[] = BROKEN;
+/** How near counts as being at a tag, and from how far it can be tapped. */
+export const TAG = { near: 1.5, reach: 3.2 };
+/** The store's rating. Every repair puts `slot` on what a full slot pays, and every star puts `piece` on each piece. */
+export const RATING = { repairsPerStar: 3, piece: 1, slot: 1 };
+/** For Gary, once he has something to wear it on. It does nothing. */
+export const HAT = { price: 2999 };
+
 export type Upgrade = 'speed' | 'reach' | 'capacity' | 'magnet' | 'radar' | 'reveal' | 'summon' | 'tidy' | 'compass';
 export interface Track {
   name: string;
@@ -209,16 +252,16 @@ export const UPGRADES: Record<Upgrade, Track> = {
 /** What a goal counts. See `tally` in game.ts. A kind's id counts pieces of that kind on the shelves. */
 export type Stat =
   | 'grabbed' | 'placed' | 'claimed' | 'full' | 'opened' | 'shelves' | 'haul' | 'streak' | 'walked' | 'wrong'
-  | 'revealed' | 'summoned' | 'tipped' | 'pulled' | 'bought' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate';
+  | 'revealed' | 'summoned' | 'tipped' | 'pulled' | 'bought' | 'spent' | 'fixed' | 'gary' | 'hat' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate';
 /**
- * In the order they are suggested. The first one not done yet is on screen. New ones go at the end of the
- * list, because saves know them by number.
+ * Saves know these by number, so new ones go at the end of the list. Those say which goal they are to be
+ * suggested after. See ORDER.
  */
-export const GOALS: [text: string, stat: Stat, count: number, reward: number][] = [
+export const GOALS: [text: string, stat: Stat, count: number, reward: number, after?: string][] = [
   ['Pick something up', 'grabbed', 1, 2],
   ['Find something its slot', 'claimed', 1, 5],
   ['Put 5 pieces away', 'placed', 5, 5],
-  ['Spend some money', 'bought', 1, 5],
+  ['Spend some money', 'spent', 1, 5],
   ['Fill a slot', 'full', 1, 10],
   ['Start 5 slots', 'claimed', 5, 5],
   ['Place 10 bars', 'bar', 10, 5],
@@ -278,15 +321,24 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number][] 
   ['Walk 5 kilometres', 'walked', 5000, 50],
   ['Fill 200 slots', 'full', 200, 150],
   ['Put 2,000 pieces away', 'placed', 2000, 200],
-  ['Buy everything', 'bought', 40, 100],
+  ['Buy every upgrade', 'bought', 40, 100],
   ['Put the whole store back', 'shelves', 54, 500],
-  // Nobody should be told to aim for these. They stay off the screen until they happen.
   ['Wrong, ten times', 'wrong', 10, 2],
   ['Wrong, fifty times', 'wrong', 50, 5],
   ['Change your mind and tip the basket out', 'tipped', 1, 2],
+  ['Fix something', 'fixed', 1, 10, 'Spend some money'],
+  ['Get a whole star', 'fixed', 3, 25, 'Put 50 pieces away'],
+  ['Get a bear on its feet', 'gary', 1, 20, 'Fill 5 slots'],
+  ['Get two stars', 'fixed', 6, 50, 'Put 100 pieces away'],
+  ['Get three stars', 'fixed', 9, 100, 'Put 500 pieces away'],
+  ['Put Gary back together', 'gary', 3, 200, 'Put 1,000 pieces away'],
+  ['Get all five stars', 'fixed', 15, 300, 'Fill 200 slots'],
+  ['Buy a bear a hat', 'hat', 1, 1, 'Buy every upgrade'],
 ];
-/** Goals from here on are surprises. */
-export const SURPRISES = GOALS.findIndex(([, stat]) => stat === 'wrong');
+/** Nobody should be told to aim for these. They stay off the screen until they happen. */
+export const SECRET: ReadonlySet<Stat> = new Set(['wrong', 'tipped']);
+/** The goals in the order that they are suggested. The first one not done yet is on screen. */
+export const ORDER: number[] = GOALS.flatMap(([text, , , , after], goal) => (after ? [] : [goal, ...GOALS.flatMap((g, i) => (g[4] === text ? [i] : []))]));
 
 export const roomFor = (layout: Layout) => (layout === 'store' ? STORE : ROOM);
 

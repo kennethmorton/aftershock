@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BUDGET, PLAYER, REGISTER, SHELF, SHELVES, STACK, STORE } from '../src/config.ts';
+import { BUDGET, PLAYER, REGISTER, REPAIRS, SHELF, SHELVES, STACK, STORE, TAG } from '../src/config.ts';
 import { homes, newGame } from '../src/game.ts';
 import { HELD, Hands, Nearby, SHELVED } from '../src/sim/hands.ts';
 import { STORE_COUNT, kindOf, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
@@ -82,7 +82,7 @@ test('no two places on a shelf overlap, and all are inside it', () => {
   assert.ok(Object.keys(STACK).every((kind) => SHELVES.some((s) => s.kind === kind)));
 });
 
-test('every shelf and the register can be walked up to, and no two pieces of furniture overlap', () => {
+test('every shelf, price tag and the register can be walked up to, and no two pieces of furniture overlap', () => {
   const step = 0.1;
   const key = (x: number, z: number) => `${Math.round(x / step)},${Math.round(z / step)}`;
   const free = (x: number, z: number) =>
@@ -102,6 +102,12 @@ test('every shelf and the register can be walked up to, and no two pieces of fur
     assert.ok(front.every(([x, , z]) => seen.has(key(x, z))), `shelf ${shelf}, ${s.kind}`);
   });
   assert.ok(seen.has(key(REGISTER.x, REGISTER.z - REGISTER.halfZ - 0.5)));
+  for (const { id, x, y, z } of REPAIRS) {
+    assert.ok(!insideAny(fixtures.filter((f) => f.height > y), x, z, 0.05), `the tag for ${id} is inside something`);
+    const from = [...seen].map((k) => k.split(',').map((n) => Number(n) * step)).filter(([px, pz]) => Math.hypot(px - x, pz - z) < TAG.near - 0.2);
+    const good = from.filter(([px, pz]) => sees(fixtures, [px, PLAYER.eye, pz], [x, y, z]));
+    assert.ok(good.length > 40, `${id} can only be paid for from ${good.length} places`);
+  }
   // No sealed-off corners either. Candy in there could never be put away.
   for (let x = -halfX + 0.4; x < halfX; x += 0.2) for (let z = -halfZ + 0.4; z < halfZ; z += 0.2) {
     if (free(x, z)) assert.ok(seen.has(key(x, z)), `cannot get to ${x} ${z}`);

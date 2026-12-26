@@ -1,8 +1,8 @@
 // The game's screens over the store: the goal, the money, the register, the list of goals and the menu.
 import { useState } from 'react';
-import { GOALS, SHELVES, SURPRISES, UPGRADES, type Upgrade } from './config.ts';
+import { GOALS, HAT, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
 import type { Engine } from './engine.ts';
-import { TRACKS, canBuy, placed, priceOf, statOf, valueOf, type Progress } from './game.ts';
+import { TRACKS, canBuy, canBuyHat, garyParts, placed, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
 import { STORE_COUNT } from './sim/items.ts';
 import { Basket } from './Sort.tsx';
 import { PowerButton } from './Play.tsx';
@@ -11,26 +11,33 @@ import { copyText } from './copy.ts';
 const number = (n: number) => Math.floor(n).toLocaleString('en-US');
 
 export function Store({ engine }: { engine: Engine }) {
-  const { game, docked, intro, goals, finished, won, chosen, atRegister, shopping } = engine.state;
+  const { game, docked, intro, goals, finished, won, chosen, atRegister, shopping, atTag, watching, blinks } = engine.state;
+  if (watching) return engine.state.hint ? <p className="toast low" role="status">{engine.state.hint}</p> : null;
   if (intro) return <Intro engine={engine} />;
   if (finished) return <Finished engine={engine} />;
   if (goals) return <Goals engine={engine} />;
-  const next = GOALS.findIndex((_, goal) => goal < SURPRISES && !game.paid.includes(goal));
+  const next = ORDER.find((goal) => !SECRET.has(GOALS[goal][1]) && !game.paid.includes(goal)) ?? -1;
   const floor = docked === null;
   return (
     <>
+      {blinks > 0 && <div className="blink" key={blinks} aria-hidden />}
       {floor && <div className="crosshair" aria-hidden />}
       <div className="status">
         <button className="progress" onClick={engine.showGoals}>
           {next < 0 ? <b>Every goal done</b> : <Goal game={game} goal={next} />}
         </button>
-        <p className="money"><b>${number(game.money)}</b></p>
+        <p className="money"><b>${number(game.money)}</b><Stars fixed={game.fixed.length} /></p>
       </div>
       {won.length > 0 && <p className="won" role="status" key={won[0]}>{GOALS[won[0]][0]} <b>${GOALS[won[0]][3]}</b></p>}
       {!floor && <button className="leave" onClick={() => engine.undock()}>Step back</button>}
       {floor && !shopping && (
         <div className="actions">
           {engine.held > 0 && <button onClick={engine.discard}>{chosen === null ? 'Tip out' : 'Drop it'}</button>}
+          {atTag && (
+            <button className="go" disabled={game.money < atTag.price} onClick={() => engine.fix(atTag.id)}>
+              {atTag.does}, ${number(atTag.price)}
+            </button>
+          )}
           {atRegister && <button className="go" onClick={() => engine.shop(true)}>Spend money</button>}
           <div className="wands">
             {valueOf(game, 'reveal') > 0 && <PowerButton engine={engine} power="reveal" name="X-ray" hotkey="R" seeks />}
@@ -41,6 +48,20 @@ export function Store({ engine }: { engine: Engine }) {
       )}
       {shopping ? <Shop engine={engine} /> : <Basket engine={engine} />}
     </>
+  );
+}
+
+/** Five of them, each filled in by thirds. */
+function Stars({ fixed }: { fixed: number }) {
+  const row = (
+    <svg viewBox="0 0 100 20" aria-hidden>
+      {[0, 1, 2, 3, 4].map((n) => <path key={n} transform={`translate(${n * 20})`} d="M10 1l2.7 5.9 6.4.7-4.8 4.3 1.4 6.4L10 15l-5.7 3.3 1.4-6.4L.9 7.6l6.4-.7z" />)}
+    </svg>
+  );
+  return (
+    <span className="stars" role="img" aria-label={`${Math.floor(fixed / 3)} of 5 stars, ${fixed} of ${REPAIRS.length} repairs`}>
+      {row}<i style={{ width: `${(fixed / REPAIRS.length) * 100}%` }}>{row}</i>
+    </span>
   );
 }
 
@@ -60,7 +81,7 @@ function Goal({ game, goal }: { game: Progress; goal: number }) {
 
 function Goals({ engine }: { engine: Engine }) {
   const { game } = engine.state;
-  const known = GOALS.map((_, goal) => goal).filter((goal) => goal < SURPRISES || game.paid.includes(goal));
+  const known = ORDER.filter((goal) => !SECRET.has(GOALS[goal][1]) || game.paid.includes(goal));
   const done = known.filter((goal) => game.paid.includes(goal));
   return (
     <section className="sheet" aria-label="Goals">
@@ -86,6 +107,10 @@ function Intro({ engine }: { engine: Engine }) {
         {number(STORE_COUNT)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
         the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for, and every brand fills a few.
       </p>
+      <p>
+        The store is in pieces too. Walk up to a price tag to pay for what it hangs by. The better the place looks, the more
+        every piece is worth.
+      </p>
       <p>The wrappers do not say what is inside. Good luck.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>
     </section>
@@ -99,13 +124,18 @@ const clock = (seconds: number) => {
 };
 
 function Finished({ engine }: { engine: Engine }) {
-  const { seconds, tally } = engine.state.game;
+  const { seconds, tally, fixed, hat } = engine.state.game;
+  const left = REPAIRS.length - fixed.length;
   return (
     <section className="sheet" aria-label="Finished">
       <h1>The store is back in order</h1>
       <p>
         {number(STORE_COUNT)} pieces on {SHELVES.length} racks in {clock(seconds)}. You walked {number(tally.walked)} metres and
         were wrong {number(tally.wrong)} times.
+      </p>
+      <p>
+        {left > 0 ? `${left} ${left === 1 ? 'thing is' : 'things are'} still broken. The insurance has finally paid, so you can afford the lot.`
+          : hat ? 'Everything is fixed except the hat. Leave it. He likes it that way.' : 'Everything is fixed, and there is enough left for a hat.'}
       </p>
       <button className="go" onClick={engine.startOver}>Wreck it again</button>
       <button onClick={engine.carryOn}>Admire it</button>
@@ -119,11 +149,19 @@ function Shop({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Register">
       <header>
         <h1>Register</h1>
-        <p className="money"><b>${number(game.money)}</b></p>
+        <p className="money"><b>${number(game.money)}</b><Stars fixed={game.fixed.length} /></p>
         <button onClick={() => engine.shop(false)}>Close</button>
       </header>
+      <p>Pieces pay ${rates(game).piece} and full slots pay ${rates(game).slot}. Every repair raises that.</p>
       <div className="offers">
         {TRACKS.map((u) => <Offer key={u} game={game} upgrade={u} onBuy={() => engine.buy(u)} />)}
+        <div className="offer">
+          <div>
+            <strong>Golden top hat</strong> <small>For Gary</small>
+            <span>{game.hat ? 'He is wearing it' : garyParts(game) < 3 ? 'Does nothing. He needs a head first' : 'Does nothing'}</span>
+          </div>
+          <button className="go" disabled={!canBuyHat(game)} onClick={engine.buyHat}>{game.hat ? 'Got it' : `$${number(HAT.price)}`}</button>
+        </div>
       </div>
     </section>
   );
@@ -156,7 +194,7 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
   const [copied, setCopied] = useState('Copy a save code');
   const [code, setCode] = useState('');
   const [bad, setBad] = useState(false);
-  const { sound, unsaved } = engine.state;
+  const { sound, music, unsaved, game } = engine.state;
   const close = () => {
     setOpen(false);
     setSure(false);
@@ -185,6 +223,12 @@ export function Menu({ engine, stats, setStats }: { engine: Engine; stats: boole
               <input type="checkbox" checked={stats} onChange={(e) => setStats(e.target.checked)} />
               Performance
             </label>
+            {game.fixed.includes('radio') && (
+              <label className="check">
+                <input type="checkbox" checked={music} onChange={(e) => engine.setMusic(e.target.checked)} />
+                Radio
+              </label>
+            )}
           </div>
           <p>{unsaved
             ? 'This browser will not keep your game. Copy a save code before you go.'

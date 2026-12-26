@@ -1,26 +1,28 @@
 // Ties the worker, the picture and the thumbs together, and runs the benchmark and the soak.
 // React reads `state` and calls the public methods. Nothing per-frame goes through React.
 import {
-  BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, REGISTER, SHELF, SHELVES, SOAK, TILT, VIEW, WALK,
-  roomFor, type Layout, type Power, type Upgrade,
+  BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, REGISTER, SHELF, SHELVES, REPAIRS, SOAK, TAG, TILT, VIEW, WALK,
+  roomFor, type Job, type Layout, type Power, type Repair, type Upgrade,
 } from './config.ts';
 import {
-  HELD, SHELVED, TRACKS, allDone, award, best, buy, canBuy, fromCode, homes, keep, kept, newGame, pay, placed, toCode, tuningOf,
+  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuy, canBuyHat, canFix, fix, fromCode, homes, insured, keep, kept, newGame, pay, placed, rates,
+  repairsLeft, toCode, tuningOf,
   valueOf, type Progress, type Saved, type Tally,
 } from './game.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
 import { STORE_COUNT, kindOf, slotful, varietiesFor, varietyName } from './sim/items.ts';
 import { SLOTS, kindAt, slotAt, slotsOf, toLocal, toWorld, widthOf } from './sim/shelf.ts';
-import { furnitureAt } from './sim/sight.ts';
+import { furnitureAt, sees } from './sim/sight.ts';
 import type { FromWorker, Load, StepMessage, ToWorker, Tuning } from './sim/protocol.ts';
 import { STRIDE } from './sim/stock.ts';
 import { spawnWorker } from './sim/spawn.ts';
 import { setMuted, sounds, unlock } from './view/audio.ts';
-import { AutoTilt, between, eyePose, sortingPose } from './view/camera.ts';
+import { AutoTilt, between, eyePose, garyPose, sortingPose } from './view/camera.ts';
 import { Controls } from './view/controls.ts';
-import { Recording, mean, percentile, rates } from './view/meter.ts';
+import { Recording, mean, percentile, rates as frameRates } from './view/meter.ts';
 import { cast, pick, type Vec } from './view/pick.ts';
 import { Playback } from './view/playback.ts';
+import { Radio } from './view/radio.ts';
 import { Sharpness } from './view/sharpness.ts';
 import { StoreView } from './view/scene.ts';
 
@@ -81,6 +83,14 @@ export interface EngineState {
   /** Near enough to the register to spend, and doing so. */
   atRegister: boolean;
   shopping: boolean;
+  /** The broken thing the player is standing at, or null. */
+  atTag: Job | null;
+  /** Watching Gary for a few seconds. */
+  watching: boolean;
+  /** Counts repairs, so that the page can blink once for each. */
+  blinks: number;
+  /** Whether the radio is playing, once it can. */
+  music: boolean;
   /** This browser would not keep the game. */
   unsaved: boolean;
 }
@@ -93,6 +103,8 @@ const NOTHING_USED: Record<Power, number> = { reveal: 0, magnet: 0, summon: 0, s
 
 export const isPhone = window.matchMedia('(pointer: coarse)').matches;
 export const budget = isPhone ? BUDGET.phone : BUDGET.computer;
+
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 class Stopped extends Error {}
 
@@ -152,6 +164,9 @@ export class Engine {
   private sent = new Set<number>();
   /** How many of those are on their way to each slot. */
   private coming = SLOTS.map(() => 0);
+  private radio = new Radio();
+  /** The look at Gary: when it began, whether the ground is going to move, and what comes after it. */
+  private scene: { from: number; quake: boolean; shook: boolean; then: () => void } | null = null;
   private wakeLock: { release(): Promise<void> } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -163,7 +178,7 @@ export class Engine {
       loading: true,
       readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
       job: null, mayDoze: false, rows: loadRows(), soak: [], soakLoad: null, notice: null,
-      basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, sound: true, hint: null,
+      basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, sound: true, music: true, blinks: 0, hint: null,
       ...emptyHands(STORE_LOAD.layout, newGame()), game: newGame(), unsaved: false,
     };
     this.controls.onTap = this.tap;
@@ -205,6 +220,8 @@ export class Engine {
       load, loading: true, game, basket: [], inHand: null, target: null, ready: NOTHING_USED, ...emptyHands(load.layout, game),
     });
     this.varieties = varietiesFor(load.count, load.layout);
+    this.scene = null;
+    this.radio.play(false);
     this.controls.still = false;
     this.swing = 0;
     this.from.at = 1;
@@ -276,7 +293,7 @@ export class Engine {
 
   /** Takes on a new state of the game, and pays for any goal it reaches. */
   private update(game: Progress) {
-    const { progress, won } = award(game);
+    const { progress, won } = award(insured(game));
     this.set({ game: progress });
     if (!won.length) return;
     sounds.goal();
@@ -331,7 +348,10 @@ export class Engine {
       this.set({ loading: false });
       this.onLoaded?.(new Error(data.message));
     } else if (data.type === 'loaded') {
-      this.view.stock(this.varieties, data.transforms, this.room);
+      {
+        const { game } = this.state;
+        this.view.stock(this.varieties, data.transforms, this.room, this.playing ? game.fixed : [], this.playing ? repairsLeft(game) : []);
+      }
       this.controls.yaw = this.room.start.yaw;
       this.controls.pitch = -0.35;
       this.playback = new Playback(data.transforms, this.room.start, (buffer) => this.send({ type: 'recycle', buffer }, [buffer]));
@@ -369,11 +389,11 @@ export class Engine {
   // Hands
 
   /** Puts a few words up for a moment. */
-  private say(hint: string, good = false) {
+  private say(hint: string, good = false, ms = good ? 3500 : 2200) {
     clearTimeout(this.hintTimer);
     this.set({ hint });
     if (!good) sounds.refuse();
-    this.hintTimer = window.setTimeout(() => this.set({ hint: null }), good ? 3500 : 2200);
+    this.hintTimer = window.setTimeout(() => this.set({ hint: null }), ms);
   }
 
   private fill(items: number[]) {
@@ -468,6 +488,8 @@ export class Engine {
   private tap = (x: number, y: number) => {
     if (!this.playback || this.state.job || this.busy) return;
     if (this.state.docked !== null) return this.tapShelf(x, y);
+    const tag = this.playing ? this.tagUnder(x, y) : null;
+    if (tag) return this.fix(tag.id);
     // Tapping a shelf with something in the basket walks up to it, if it is only a step away.
     if (this.playing && this.held) {
       const shelf = this.shelfUnder(x, y);
@@ -569,25 +591,29 @@ export class Engine {
   setSound(sound: boolean) {
     setMuted(!sound);
     this.set({ sound });
+    this.tuneIn();
   }
 
   // The store
 
   /** Something is over the store that has to be dealt with first. */
   private get busy() {
-    return this.state.intro || this.state.goals || this.state.finished;
+    return this.state.intro || this.state.goals || this.state.finished || this.state.watching;
   }
 
   /** Brings the shelves in line with the game. */
   private furnish() {
     const { game } = this.state;
     game.claims.forEach((variety, slot) => this.view.racks!.label(slot, variety, game.counts[slot]));
+    this.view.wear(game.hat, allDone(game));
+    this.update(game);
+    this.tuneIn();
     this.open({ intro: !game.tally.grabbed && !placed(game) });
     this.guide();
   }
 
   /** Opens or closes the things that stop the player walking about. */
-  private open(change: Partial<Pick<EngineState, 'intro' | 'goals' | 'finished'>>) {
+  private open(change: Partial<Pick<EngineState, 'intro' | 'goals' | 'finished' | 'watching'>>) {
     this.set(change);
     this.controls.still = this.busy || this.state.docked !== null;
     this.controls.release();
@@ -617,6 +643,102 @@ export class Engine {
     this.guide();
     sounds.buy();
     this.save();
+  }
+
+  /** Pays for a repair, on the spot. */
+  fix(id: Repair) {
+    const { game } = this.state;
+    const job = REPAIRS.find((r) => r.id === id)!;
+    if (!repairsLeft(game).includes(job)) return;
+    if (!canFix(game, id)) return this.say(`That is $${job.price}. You have $${game.money}.`);
+    const before = rates(game);
+    this.update(fix(game, id));
+    const now = this.state.game;
+    const after = rates(now);
+    this.view.dress(now.fixed, repairsLeft(now));
+    this.view.wear(now.hat, allDone(now));
+    this.set({ blinks: this.state.blinks + 1, atTag: null });
+    sounds.fix();
+    if (after.piece > before.piece) sounds.star();
+    buzz([14, 60, 14, 60, 30]);
+    this.say(`${job.done} ${after.piece > before.piece ? `That is another star. Pieces now pay $${after.piece}` : 'Full slots now pay'}${after.piece > before.piece ? ', full slots' : ''} $${after.slot}.`, true, 5000);
+    this.told = false;
+    this.tuneIn();
+    this.save();
+  }
+  /** For Gary. It has to be seen. */
+  buyHat = () => {
+    const { game } = this.state;
+    if (!canBuyHat(game)) return sounds.refuse();
+    this.update(buyHat(game));
+    this.view.wear(true, false);
+    this.shop(false);
+    this.save();
+    sounds.hat();
+    this.say('It does nothing. He loves it.', true);
+    // It was never going to stay on in a finished store.
+    this.watch(allDone(this.state.game), () => {});
+  };
+  /** Looks at Gary for a bit, with or without a small aftershock. */
+  private watch(quake: boolean, then: () => void) {
+    this.undock();
+    this.scene = { from: performance.now(), quake, shook: false, then };
+    this.open({ watching: true });
+  }
+  /** One frame of that. */
+  private watched(now: number) {
+    const { from, quake, shook, then } = this.scene!;
+    const t = (now - from) / 1000;
+    if (quake && !shook && t > 1.3) {
+      this.scene!.shook = true;
+      sounds.quake();
+      buzz([60, 40, 90, 40, 140, 40, 60]);
+      const { hat } = this.state.game;
+      setTimeout(() => {
+        this.view.knockHat();
+        this.say(hat ? 'There goes the hat.' : 'That was the last of them. Probably.', true);
+      }, 900);
+    }
+    if (t > (quake ? 5.6 : 3.4)) {
+      this.scene = null;
+      this.open({ watching: false });
+      then();
+    }
+    const shake = quake && t > 1.3 && t < 3.1 ? 0.035 * Math.sin(((t - 1.3) / 1.8) * Math.PI) : 0;
+    const bear = this.room.fixtures.find((f) => f.look === 'bear')!;
+    this.view.draw(garyPose(bear, this.canvas.clientWidth / this.canvas.clientHeight, now, calm.matches ? 0 : shake), this.playback!.player);
+  }
+
+  setMusic(music: boolean) {
+    this.set({ music });
+    this.tuneIn();
+  }
+  /** Starts the radio or stops it, depending on everything that has a say in it. */
+  private tuneIn() {
+    const { game, music, sound } = this.state;
+    this.radio.play(this.playing && music && sound && !document.hidden && game.fixed.includes('radio'));
+  }
+
+  /** The tag that can be reached from where the player is, or null. */
+  private nearTag(): Job | null {
+    const { x, z } = this.playback!.player;
+    let best: Job | null = null;
+    let least = TAG.near;
+    for (const job of repairsLeft(this.state.game)) {
+      const far = Math.hypot(job.x - x, job.z - z);
+      if (far < least && sees(this.room.fixtures, [x, PLAYER.eye, z], [job.x, job.y, job.z])) [best, least] = [job, far];
+    }
+    return best;
+  }
+  /** The tag that a tap landed on, or null. */
+  private tagUnder(x: number, y: number): Job | null {
+    const { from, dir } = this.look(x, y);
+    return repairsLeft(this.state.game).find((job) => {
+      const to: Vec = [job.x - from[0], job.y - from[1], job.z - from[2]];
+      const along = to[0] * dir[0] + to[1] * dir[1] + to[2] * dir[2];
+      const off = Math.hypot(to[0] - dir[0] * along, to[1] - dir[1] * along, to[2] - dir[2] * along);
+      return along > 0 && along < TAG.reach && off < 0.24 && sees(this.room.fixtures, from, [job.x, job.y, job.z]);
+    }) ?? null;
   }
 
   /** What the bought senses have to say: the nose outlines pieces, and the homing sense points at shelves. */
@@ -705,10 +827,13 @@ export class Engine {
     if (this.wasCaptured) void this.controls.capture();
     this.guide();
     this.save();
-    if (!this.told && TRACKS.some((u) => canBuy(this.state.game, u))) {
-      this.told = true;
-      this.say('You can afford something at the register.', true);
-    }
+    if (this.told) return;
+    const { game } = this.state;
+    const job = repairsLeft(game).find(({ id }) => canFix(game, id));
+    const at = TRACKS.some((u) => canBuy(game, u)) || canBuyHat(game);
+    this.told = at || !!job;
+    if (job) this.say(`You can afford to ${job.does[0].toLowerCase()}${job.does.slice(1)}${at ? ', or something at the register' : ''}.`, true);
+    else if (at) this.say('You can afford something at the register.', true);
   };
 
   /** How far the player is in front of a shelf, or Infinity if they are off to one side or behind it. */
@@ -883,10 +1008,7 @@ export class Engine {
     clearTimeout(this.leaving);
     if (allDone(progress)) {
       sounds.finished();
-      this.leaving = window.setTimeout(() => {
-        this.undock();
-        this.open({ finished: true });
-      }, 1500);
+      this.leaving = window.setTimeout(() => this.watch(true, () => this.open({ finished: true })), 1800);
       return;
     }
     if (finished === 'shelf') sounds.shelf();
@@ -902,7 +1024,10 @@ export class Engine {
       } else if (code === 'KeyG') {
         if (this.state.goals) this.carryOn();
         else if (!this.busy) this.showGoals();
-      } else if (code === 'KeyE') this.shop();
+      } else if (code === 'KeyE') {
+        if (this.state.atTag) this.fix(this.state.atTag.id);
+        else this.shop();
+      }
       else if (code === 'KeyQ') this.discard();
       else if (code === 'KeyF') this.power('magnet');
       else if (code === 'KeyR') this.power('reveal');
@@ -941,7 +1066,9 @@ export class Engine {
     const eye = eyePose(player, this.controls.yaw, this.controls.pitch);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const s = this.swing;
-    if (s) {
+    this.view.money = this.state.game.money;
+    if (this.scene) this.watched(now);
+    else if (s) {
       // Sideways, the buttons are beside the shelf. Upright, they are above it.
       const at = (shelf: number) => sortingPose(SHELVES[shelf], w / h, (w > h ? 8 : 150) / h, (w > h ? 100 : 136) / h, w > h ? 152 / w : 0);
       const u = this.from.at = Math.min(1, this.from.at + ms / 1000 / SHELF.dockSeconds);
@@ -982,6 +1109,8 @@ export class Engine {
     );
     const { atRegister } = this.state;
     if (gap < REGISTER.near !== atRegister && (!atRegister || gap > REGISTER.near + 0.2)) this.set({ atRegister: !atRegister, shopping: false });
+    const tag = this.nearTag();
+    if (tag !== this.state.atTag) this.set({ atTag: tag });
 
     const near = this.nearShelf();
     if (near < 0 && this.nearShelf(0.15) < 0) this.canDock = true;
@@ -1016,11 +1145,11 @@ export class Engine {
     this.recentSteps = this.recentSteps.filter((s) => now - s.at < 1000);
     if (!this.playback || document.hidden || !this.last) return;
     const lastSecond = this.recentFrames.filter((f) => now - f.at < 1000).map((f) => f.ms);
-    const { fps } = rates(lastSecond);
+    const { fps } = frameRates(lastSecond);
     this.set({
       readout: {
         fps,
-        low: rates(this.recentFrames.map((f) => f.ms)).low,
+        low: frameRates(this.recentFrames.map((f) => f.ms)).low,
         step: mean(this.recentSteps.map((s) => s.ms)),
         bodies: this.last.bodies,
         awake: this.last.awake,
@@ -1029,6 +1158,11 @@ export class Engine {
         resolution: this.sharpness.ratio,
       },
     });
+    if (this.playing) {
+      const { x, z } = this.playback.player;
+      const radio = REPAIRS.find((r) => r.id === 'radio')!;
+      this.radio.from(Math.hypot(radio.x - x, radio.z - z));
+    }
     if (this.playing && this.walked > 1) {
       this.count({ walked: this.state.game.tally.walked + this.walked });
       this.walked = 0;
@@ -1053,6 +1187,7 @@ export class Engine {
     this.controls.release();
     this.send({ type: 'pause', on: document.hidden });
     if (document.hidden) this.save();
+    this.tuneIn();
     if (document.hidden) this.stopJob?.('The page was hidden, so the run was cut short. Finished rows are kept.');
   };
 
@@ -1171,7 +1306,7 @@ export class Engine {
 const STORE_LOAD: Load = { count: STORE_COUNT, layout: 'store', dormant: isPhone };
 const emptyHands = (layout: Layout, game: Progress) => ({
   cells: new Array<number | null>(layout === 'store' ? valueOf(game, 'capacity') : roomFor(layout).capacity).fill(null),
-  chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false,
+  chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false, atTag: null, watching: false,
 });
 
 const FULL = (playing: boolean) => `The basket is full. ${playing ? 'Take it to a shelf.' : 'Put something down.'}`;
@@ -1205,7 +1340,7 @@ export function walkSeconds(): number {
 
 export function summarise(r: Recording) {
   return {
-    ...rates(r.frames),
+    ...frameRates(r.frames),
     step: mean(r.steps),
     step95: percentile(r.steps, 0.95),
     bodies: r.bodies,

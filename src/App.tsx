@@ -40,7 +40,7 @@ function Hud({ engine }: { engine: Engine }) {
   const [stats, setStats] = useState(false);
   const { job, load, readout: r } = state;
   const { playing } = engine;
-  const walking = playing && state.docked === null && !state.intro && !state.goals && !state.finished && !state.shopping && !state.loading;
+  const walking = playing && state.docked === null && !state.intro && !state.goals && !state.finished && !state.shopping && !state.watching && !state.loading;
 
   // The table opens by itself when a run ends with something in it.
   const wasRunning = useRef(false);
@@ -76,7 +76,7 @@ function Hud({ engine }: { engine: Engine }) {
           <progress value={job.progress} max={1} />
           <button onClick={() => engine.cancel()}>Stop</button>
         </div>
-      ) : playing ? <Menu engine={engine} stats={stats} setStats={setStats} /> : (
+      ) : playing ? !state.watching && <Menu engine={engine} stats={stats} setStats={setStats} /> : (
         <div className="corner">
           <button className="toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Test rig'}</button>
           {open && (
@@ -139,7 +139,7 @@ function Hud({ engine }: { engine: Engine }) {
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
       {!isPhone && walking && (
-        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. Q tips the basket out, G shows goals, E spends money at the register{state.game.levels.magnet ? ', F is the magnet' : ''}{state.game.levels.reveal ? ', R is the X-ray' : ''}{state.game.levels.summon ? ', C is the summon' : ''}.</p>
+        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. Q tips the basket out, G shows goals, E spends money at the register or a price tag{state.game.levels.magnet ? ', F is the magnet' : ''}{state.game.levels.reveal ? ', R is the X-ray' : ''}{state.game.levels.summon ? ', C is the summon' : ''}.</p>
       )}
       {!isPhone && !playing && !job && !showResults && (
         <p className="hint keys">

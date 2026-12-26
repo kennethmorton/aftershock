@@ -2,6 +2,8 @@
 let context: AudioContext | null = null;
 let muted = false;
 
+/** Null until the first sound, and stopped until the browser says otherwise. */
+export const audio = () => context;
 export const setMuted = (on: boolean) => void (muted = on);
 
 function tone(from: number, to: number, seconds: number, volume: number, type: OscillatorType = 'sine', delay = 0) {
@@ -99,6 +101,19 @@ export const sounds = {
     knock(2600, 0.6);
     [7, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.3, 0.13, 'triangle', i * 0.07));
   },
+  /** Three goes with a hammer, and then it works. */
+  fix: () => {
+    tone(150, 110, 0.05, 0.2, 'triangle');
+    [0, 0.13, 0.26].forEach((at) => knock(1300, 1.1, at));
+    [5, 7, 9, 12].forEach((n, i) => tone(note(n), note(n), 0.5, 0.13, 'triangle', 0.4 + i * 0.08));
+  },
+  star: () => [10, 12, 14, 15, 17].forEach((n, i) => tone(note(n), note(n), 0.5, 0.1, 'triangle', 0.8 + i * 0.09)),
+  /** Not again. */
+  quake: () => {
+    [0, 0.35, 0.7, 1].forEach((at, i) => tone(52 - i * 4, 34, 0.6, 0.55, 'triangle', at));
+    for (let i = 0; i < 22; i++) knock(180 + Math.random() * 900, 0.8, i * 0.065);
+  },
+  hat: () => [12, 14, 17, 19].forEach((n, i) => tone(note(n), note(n), 0.8, 0.1, 'sine', i * 0.11)),
   summon: () => tone(1100, 180, 0.45, 0.13),
   split: () => [0, 1, 2, 3, 4].forEach((n) => tone(380 + n * 110, 360 + n * 110, 0.14, 0.12, 'triangle', n * 0.08)),
 };

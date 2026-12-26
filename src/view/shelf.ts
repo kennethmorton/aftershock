@@ -9,7 +9,7 @@ import { KINDS, slotful, varietyName } from '../sim/items.ts';
 import { SLOTS, kindAt, slotsOf, widthOf } from '../sim/shelf.ts';
 import type { Atlas, Picture } from './atlas.ts';
 import { slabs, type Slab } from './solids.ts';
-import { props } from './decor.ts';
+import { props, type Fixed } from './decor.ts';
 import { emblem } from './emblem.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
@@ -50,7 +50,7 @@ export function rackSigns(atlas: Atlas) {
 }
 
 /** Everything that stands on the floor: the shelves, the register, the inside walls and the counters. */
-export function furniture(room: Room): Mesh {
+export function furniture(room: Room, fixed: Fixed): Mesh {
   const { fixtures, wallHeight } = room;
   const all: BufferGeometry[] = SHELVES.map((s) => {
     const { depth, height, boards: [top, bottom] } = SHELF;
@@ -76,7 +76,9 @@ export function furniture(room: Room): Mesh {
     const box = (grow: number, bottom: number, top: number, colour: string): Slab =>
       [(f.halfX + grow) * 2, top - bottom, (f.halfZ + grow) * 2, f.x, (top + bottom) / 2, f.z, colour];
     switch (f.look) {
-      case 'wall': return [box(0, 0, wallHeight, MINT), box(0.015, 0, 0.18, '#7d4a3c'), box(0.015, wallHeight - 0.45, wallHeight, '#d8485f')];
+      case 'wall': return fixed.has('paint')
+        ? [box(0, 0, wallHeight, MINT), box(0.015, 0, 0.18, '#7d4a3c'), box(0.015, wallHeight - 0.45, wallHeight, '#d8485f')]
+        : [box(0, 0, wallHeight, '#a8a296'), box(0.015, 0, 0.18, '#6b5a52'), box(0.015, wallHeight - 0.45, wallHeight, '#927572')];
       case 'counter': return [box(0, 0, f.height - 0.05, PALE), box(0.004, 0.12, 0.2, '#d8485f'), box(0.03, f.height - 0.05, f.height, WOOD)];
       case 'filler': return [box(0, 0, f.height, WOOD)];
       case 'register': return [
@@ -86,7 +88,7 @@ export function furniture(room: Room): Mesh {
       ];
       default: return [];
     }
-  })), ...props(room));
+  })), ...props(room, fixed));
   return new Mesh(mergeGeometries(all), new MeshLambertMaterial({ vertexColors: true }));
 }
 

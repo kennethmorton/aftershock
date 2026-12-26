@@ -40,6 +40,14 @@ export function sortingPose(shelf: Shelf, aspect: number, top: number, bottom: n
   return { x, y, z, yaw: shelf.yaw, pitch, fov, near: Math.max(EYE_NEAR, back - 0.55) };
 }
 
+/** Looking up at Gary from the disco floor. `shake` is in metres. */
+export function garyPose(bear: Fixture, aspect: number, now: number, shake: number): Pose {
+  const wobble = (speed: number) => Math.sin(now / speed) * Math.sin(now / (speed * 2.7) + speed) * shake;
+  return {
+    x: bear.x + 0.25 + wobble(19), y: 1.5 + wobble(23), z: bear.z + (aspect > 1 ? 2.9 : 3.8), yaw: 0.08 + wobble(29) * 0.4, pitch: 0.04 + wobble(17) * 0.4, fov: 50, near: 0.1,
+  };
+}
+
 /** Part way from one pose to another, turning the short way round. */
 export function between(a: Pose, b: Pose, t: number): Pose {
   const mix = (p: number, q: number) => p + (q - p) * t;

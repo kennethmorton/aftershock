@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GOALS, MONEY, SHELVES, STACK, SURPRISES, UPGRADES } from '../src/config.ts';
+import { GOALS, HAT, MONEY, ORDER, REPAIRS, SECRET, SHELVES, STACK, UPGRADES } from '../src/config.ts';
 import {
-  HELD, SHELVED, TRACKS, allDone, award, best, buy, fromCode, homes, newGame, pay, read, shelfDone, statOf, toCode, valueOf, write, type Progress,
+  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuyHat, fix, fromCode, homes, insured, newGame, pay, priceOf, rates, read, repairsLeft, shelfDone, statOf, toCode, valueOf, write, type Progress,
 } from '../src/game.ts';
 import { STORE_COUNT, VARIETIES, kindOf, rng, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
 import { fits } from '../src/sim/hands.ts';
@@ -107,18 +107,21 @@ test('a goal pays once, when it is reached', () => {
   assert.equal(progress.money - p.money, won.reduce((sum, g) => sum + GOALS[g][3], 0));
 });
 
-test('every goal can be reached, and the hidden ones are the last', () => {
+test('every goal can be reached, and is suggested once unless it is a secret', () => {
   let p = newGame();
   SHELVES.forEach((_, shelf) => (p = fill(p, shelf).p));
-  p = { ...p, levels: Object.fromEntries(TRACKS.map((u) => [u, UPGRADES[u].prices.length])) as Progress['levels'] };
+  p = { ...p, levels: Object.fromEntries(TRACKS.map((u) => [u, UPGRADES[u].prices.length])) as Progress['levels'], fixed: REPAIRS.map((r) => r.id), hat: true };
   const most = Math.max(...UPGRADES.capacity.values);
   GOALS.forEach(([text, stat, count, reward], goal) => {
     assert.ok(reward > 0 && text);
     if (stat === 'haul') assert.ok(count <= most, text);
     else if (!['grabbed', 'walked', 'wrong', 'tipped', 'pulled', 'revealed', 'summoned'].includes(stat)) assert.ok(statOf(p, stat) >= count, `${text}: ${statOf(p, stat)}`);
-    if (goal >= SURPRISES) assert.ok(stat === 'wrong' || stat === 'tipped');
+    assert.equal(ORDER.filter((g) => g === goal).length, 1, text);
+    assert.ok(goal < 68 || GOALS[goal][4], `${text} should say what it comes after`);
   });
-  assert.ok(GOALS.length <= 128, 'a save code has room for 128');
+  assert.ok(GOALS.length <= 112, 'a save code has room for 112, and then come the repairs');
+  assert.ok(REPAIRS.length <= 15 && [...SECRET].length === 2);
+  assert.equal(GOALS[ORDER[4]][0], 'Fix something');
 });
 
 test('there is enough money in the store to buy everything', () => {
@@ -126,6 +129,83 @@ test('there is enough money in the store to buy everything', () => {
   SHELVES.forEach((_, shelf) => (p = award(fill(p, shelf).p).progress));
   const cost = TRACKS.flatMap((u) => UPGRADES[u].prices).reduce((a, b) => a + b, 0);
   assert.ok(p.money > cost, `${p.money} of ${cost}`);
+});
+
+// Repairs
+
+/** Puts everything away in a jumbled order, buying the cheapest thing there is at the end of each trip. */
+function playThrough(shop: (p: Progress) => Progress) {
+  const next = rng(3);
+  const left = varieties.length;
+  const order = [...varieties].map((v) => [next(), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+  let p = newGame();
+  let hatAt = 1;
+  let held = 0;
+  order.forEach((v, n) => {
+    const [slot] = best(p, v);
+    p = award(pay(p, slot, v, p.counts[slot] + 1, 1).progress).progress;
+    if (++held < valueOf(p, 'capacity') && n < left - 1) return;
+    held = 0;
+    for (let was = null as Progress | null; was !== p;) [was, p] = [p, shop(p)];
+    if (p.hat) hatAt = Math.min(hatAt, n / left);
+  });
+  return { p, hatAt };
+}
+const cheapest = (p: Progress): Progress => {
+  const track = TRACKS.filter((u) => priceOf(p, u) !== null).sort((a, b) => priceOf(p, a)! - priceOf(p, b)!)[0];
+  const job = [...repairsLeft(p)].sort((a, b) => a.price - b.price)[0];
+  if (!track && !job) return buyHat(p);
+  return !job || (track && priceOf(p, track)! <= job.price) ? buy(p, track) : fix(p, job.id);
+};
+
+test('repairs are paid for once, make everything pay more, and Gary comes back in order', () => {
+  let p: Progress = { ...newGame(), money: REPAIRS[0].price - 1 };
+  assert.equal(fix(p, REPAIRS[0].id), p, 'fixed on credit');
+  p = { ...p, money: 1e5 };
+  assert.equal(fix(p, 'gary3'), p, 'a head with nothing under it');
+  assert.equal(buyHat(p), p, 'a hat with no head under it');
+  assert.equal(repairsLeft(p).filter((job) => job.id.startsWith('gary')).length, 1);
+  let last = rates(p);
+  assert.deepEqual(last, { piece: MONEY.piece, slot: MONEY.slot });
+  while (repairsLeft(p).length) {
+    const [job] = repairsLeft(p);
+    const before = p.money;
+    p = fix(p, job.id);
+    assert.equal(before - p.money, job.price);
+    assert.equal(fix(p, job.id), p, 'paid for twice');
+    const now = rates(p);
+    assert.ok(now.slot > last.slot && now.piece >= last.piece, job.id);
+    last = now;
+  }
+  assert.equal(p.fixed.length, REPAIRS.length);
+  assert.equal(last.piece, MONEY.piece + 5, 'five stars');
+  const bar = VARIETIES.findIndex((v) => v.kind.id === 'bar');
+  assert.equal(pay(p, homes(p, bar)[0], bar, 1, 1).money, last.piece + MONEY.claim);
+  // The hat does nothing.
+  assert.ok(canBuyHat(p));
+  const hatted = buyHat(p);
+  assert.equal(p.money - hatted.money, HAT.price);
+  assert.deepEqual(rates(hatted), last);
+  assert.equal(buyHat(hatted), hatted);
+});
+
+test('there is money for the hat before the end, but not much before', () => {
+  const { p, hatAt } = playThrough(cheapest);
+  assert.ok(p.hat && allDone(p));
+  assert.ok(hatAt > 0.85 && hatAt < 0.99, `the hat came ${Math.round(hatAt * 100)}% of the way in`);
+});
+
+test('nobody is left with half a bear, whatever they spent their money on', () => {
+  const { p } = playThrough((q) => TRACKS.reduce(buy, q));
+  assert.equal(p.fixed.length, 0);
+  let paid = insured(p);
+  assert.ok(paid.money > p.money);
+  assert.equal(insured(paid), paid, 'it only pays what is missing');
+  while (repairsLeft(paid).length) paid = insured(fix(paid, repairsLeft(paid)[0].id));
+  paid = buyHat(paid);
+  assert.ok(paid.hat && paid.money === 0);
+  const early = { ...newGame(), money: 5 };
+  assert.equal(insured(early), early, 'not before the store is full');
 });
 
 test('the first upgrade comes within a few minutes', () => {
@@ -168,11 +248,14 @@ for (const v of mine) {
   }
 }
 const progress: Progress = {
-  money: 1234, levels: { speed: 1, reach: 6, capacity: 7, magnet: 2, radar: 0, reveal: 1, summon: 3, tidy: 2, compass: 1 }, claims,
+  money: 1234, levels: { speed: 1, reach: 6, capacity: 7, magnet: 2, radar: 0, reveal: 1, summon: 3, tidy: 2, compass: 1 }, fixed: ['floor', 'gary1', 'door', 'mural', 'gary2', 'gary3'], hat: true, claims,
   counts,
   tally: { grabbed: 300, walked: 4321, tipped: 2, pulled: 60, revealed: 7, summoned: 41, haul: 12, streak: 44, run: 3, wrong: 89 },
-  paid: [0, 1, 2, 8, GOALS.length - 1], seconds: 4567,
+  paid: [0, 1, 2, 8, 67], seconds: 4567,
 };
+
+/** The same game, as a code from the version before. */
+const OLD_CODE = 'AFTERSHOCK3-9xgAAATSAAAR1wAAASwAABDhAAAAAgAAADwAAAAHAAAAKQAAAAwAAAAsAAAAAwAAAFkBBgcCAAEDAgH/////////////////////////////////KCgoKCj/////////////////EREREf//////////////////////////////////////////////////AAAAAP//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AAAAAAAAAAAAAAAAYGZmAAAAAAAAwMwMAAAAAAAAAAAAAAAAAAAAAAAAoKoKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAQAAAAAAAAgAAAAAAAAAAAAIAiAAAAAAgAAAAgAEAAAgAAAAAABAAAAAAAAAAAAAAAAAAAAgAAQAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAQAEYAAAAABAAAAAAAIAAAAAAAAAAAAAAAAACAAgEAgAAAAAQAACAgAAAAAAAEAAAAEAAAQIBAAACAAAAAAAAAQAEAAABAABAAABAAAAAABABAAICAAEAAAAAAAAAQAACACAAQAggAgAAAAAAADrAAAAAAABAAAAAgCAAAAAAAAAAAAAQAIAIAAAAA0IABAAAACEAAAAAAAAAEAAAAgAAAQAAAAAAAAAAAAAAAAAEAAAAAAkAAABAABAAAAGAEAIAAAAIAAAAABAAABAAAAAAAAAAAAAAAIAAAAAABACBAAAAAAAAADAAABAAAAAQBAAAAAAAAAQgAAAAAAAAAAAABgAAACAAAAAEAACAAAAAAAAAAAAAAAAAAAEAAAABAAIAAAAAAAAAgAAEARAAAIAAgIAAAAAgAAIAQAAEAkAgAAAAAgAAAAAAAAAAAAAAAAAAAAAgAAABQA';
 
 test('a save comes back as it was', () => {
   const poses = Float32Array.from({ length: STORE_COUNT * STRIDE }, (_, o) => (o % STRIDE < 3 ? Math.sin(o) * 9.9 : Math.cos(o)));
@@ -191,9 +274,28 @@ test('a save code comes back, is short, and does not mind being wrapped', () => 
   const code = toCode(progress, where);
   assert.ok(code.length < 1400, String(code.length));
   const back = fromCode(` ${code.slice(0, 40)}\n${code.slice(40)} `)!;
-  assert.deepEqual(back.progress, progress);
+  // A code does not know what order things were fixed in.
+  const inOrder = REPAIRS.map((r) => r.id).filter((id) => progress.fixed.includes(id));
+  assert.deepEqual(back.progress, { ...progress, fixed: inOrder });
   // Held pieces go back on the floor.
   assert.deepEqual(back.where, where.map((w) => (w === SHELVED ? SHELVED : 0)));
+});
+
+test('saves and codes from before there were repairs keep their shelves, and everything is broken', () => {
+  const s = JSON.parse(write({ progress, where, poses: null, loose: true }));
+  delete s.fixed;
+  delete s.hat;
+  const before: Progress = { ...progress, fixed: [], hat: false };
+  assert.deepEqual(read(JSON.stringify(s))!.progress, before);
+  assert.deepEqual(fromCode(OLD_CODE)!.progress, before);
+});
+
+test('a save cannot have a hat on a bear with no head, or repairs that do not exist', () => {
+  const s = JSON.parse(write({ progress, where, poses: null, loose: true }));
+  s.fixed = ['floor', 'floor', 'moon', 'gary1', 'gary3'];
+  const { progress: p } = read(JSON.stringify(s))!;
+  assert.deepEqual(p.fixed, ['floor', 'gary1']);
+  assert.equal(p.hat, false);
 });
 
 test('a save that disagrees with itself is put right', () => {
