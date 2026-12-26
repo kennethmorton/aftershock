@@ -35,10 +35,10 @@ async function bake(load: Load): Promise<Float32Array> {
   return transforms;
 }
 
-function tune({ speed, capacity, reach, pull, call }: Tuning) {
+function tune({ speed, capacity, reach, pull, call, cup, scoop, split }: Tuning) {
   if (!world || !hands) return;
   world.speed = speed;
-  Object.assign(hands, { capacity, reach, pull, call });
+  Object.assign(hands, { capacity, reach, pull, call, cupSize: cup, scoopful: scoop, finesse: split });
 }
 
 async function load(message: Extract<ToWorker, { type: 'load' }>) {
@@ -52,13 +52,16 @@ async function load(message: Extract<ToWorker, { type: 'load' }>) {
     const varieties = varietiesFor(message.count, message.layout);
     const { restore } = message;
     const loose = !!restore?.loose;
-    world = new StoreWorld(varieties, restore?.poses ?? start, {
+    // Whatever a save does not know about is where the earthquake left it.
+    const poses = start.slice();
+    if (restore?.poses) poses.set(restore.poses);
+    world = new StoreWorld(varieties, poses, {
       asleep: !loose, dormant: message.dormant && !loose, room: roomFor(message.layout),
       away: restore && ((i) => restore.where[i] !== 0),
     });
     hands = new Hands(world, varieties);
-    if (restore) hands.restore(restore.where, restore.claims, restore.counts);
     tune(message.tuning);
+    if (restore) hands.restore(restore);
     if (loose) {
       for (let n = 0; n < SETTLE_STEPS && (n < 5 || world.stats.awake); n++) world.step();
       world.dormant = message.dormant;
@@ -107,11 +110,13 @@ function stepOnce(w: StoreWorld) {
       type: 'step', run, step: ++step, buffer, moved: w.movedCount, x: w.player.x, z: w.player.z,
       ms, bodies: w.stats.bodies, awake: w.stats.awake, walkDone: w.walkDone,
       ...(hands?.basketChanged && { basket: [...hands.basket] }),
+      ...(hands?.cupChanged && { cup: [...hands.cup] }),
     },
     [buffer],
   );
   if (!hands) return;
-  hands.basketChanged = false;
+  hands.basketChanged = hands.cupChanged = false;
+  for (const one of hands.poured.splice(0)) post({ type: 'poured', run, ...one });
   for (const piece of hands.placed.splice(0)) post({ type: 'placed', run, ...piece });
 }
 
@@ -146,6 +151,15 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       break;
     case 'shelve':
       hands?.shelve(data.item, data.slot, data.from);
+      break;
+    case 'scoop':
+      if (hands) post({ type: 'cast', run, power: 'scoop', count: hands.scoop(data.x, data.z) });
+      break;
+    case 'pour':
+      hands?.pour(data.jar, data.variety);
+      break;
+    case 'spill':
+      hands?.spill(data.x, data.z);
       break;
     case 'power': {
       if (!hands) break;

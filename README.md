@@ -2,16 +2,16 @@
 
 An earthquake has wrecked a candy store and you put it back in order. A 3D browser game for phones and computers with thousands of real physics objects.
 
-`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 4,
+`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 5,
 changed after two rounds of playtests**: 3,262 packaged pieces in 84 brands of seven kinds, 54 racks
-with 322 slots, in a store with aisles, corners and things on the walls, plus money, goals, nine
-upgrades, fifteen repairs and saving. The loose candy and the jars come later. Of the three wands in the brief,
-Levitate became the magnet, and Reveal and Summon are the X-ray and "Come here" at the register.
+with 322 slots, in a store with aisles, corners and things on the walls, plus 1,200
+jawbreakers for ten jars, money, goals, eleven upgrades, fifteen repairs and saving. Of the wands in the brief,
+Levitate became the magnet, Reveal and Summon are the X-ray and "Come here" at the register, and Split is Split.
 
 Milestone 1, the stress test, is still in the menu. Its question is still open: **the store's
 object budget is a guess until somebody runs the benchmark on a real phone.** With dormant zones on it
-peaks near 800 bodies, under the budget of 1,000, but wading straight through heaps can wake 150 to
-300 pieces at once, over the budget of 150. If a phone struggles, `WRECK`, `DORMANT` and `STACK`
+peaks near 930 bodies, under the budget of 1,000, but wading straight through heaps can wake 150 to
+300 pieces at once, and running through the jawbreakers up to 520, over the budget of 150. If a phone struggles, `WRECK`, `DORMANT` and `STACK`
 are what to turn down.
 
 ## How it plays
@@ -32,6 +32,15 @@ secret until they happen. Conveniences are bought: stacking the basket, showing 
 shelf, outlining more of the same, being pointed to the right shelf, the magnet, seeing one brand through
 everything, and calling it over. Those last two and the outline look for whatever was picked up last.
 Tapping a label on a rack changes that, which is how to find the last few of something.
+
+**The jawbreakers go in jars.** There are ten sorts, which look like five: Plinks have their little picture
+filled in, Plonks only have the outline. They lie in three spills (`SPILLS`) and are carried in a cup of their own, so
+the basket stays free. Tapping a jar from close by pours the whole cup into it. The wrong ones land back on the
+floor, which costs nothing but patience. Like the slots, a jar belongs to whatever goes in it first.
+
+The jars have lids on until a bowl of 20 has been filled by hand. That is meant to be miserable. Only then does the
+register sell the scoop, which picks up whatever is nearest, and Split, which sorts a whole spill by colour. Its second level
+tells Plinks from Plonks, and is the most expensive upgrade there is.
 
 **The store is broken too.** Each thing in `REPAIRS` has a price tag hanging by it, and is paid for on the
 spot. Every repair puts $1 on what a full slot pays, and every third one is a star, which puts $1 on every
@@ -55,7 +64,8 @@ so when the last piece goes in, the insurance pays whatever is missing (`insured
 | Spend money | walk up to the register | the same, then E |
 | Fix something | walk up to its price tag, then the button, or tap the tag | the same, or E |
 | See the goals | tap the goal, top left | the same, or G |
-| Magnet, X-ray, Summon, once bought | the buttons | F, R, C |
+| Pour the jawbreakers out | tap a jar, or the bowl. Tap the cup to tip it on the floor | click |
+| Magnet, X-ray, Summon, Scoop, Split, once bought | the buttons | F, R, C, V, X |
 
 The camera looks down by itself at a heap you walk up to, until you drag the view up or down.
 It leaves a captured mouse alone. The shelves work in portrait as well as landscape.
@@ -66,19 +76,20 @@ a computer), or tip the whole basket out (Q). **Reveal**, **Magnet**, **Summon**
 
 ## Saving
 
-The game saves after every trip to a shelf, after spending, and when the page is put away. It
+The game saves after every trip to a shelf or a jar, after spending, and when the page is put away. It
 goes in local storage and not IndexedDB, which the brief asked for, because it has to be written
-before a phone finishes closing the page. A save is about 60 KB and has every piece where it lay.
+before a phone finishes closing the page. A save is about 80 KB and has every piece where it lay.
 
-A save code is about 1,300 characters. It has the money, the upgrades, the repairs, the goals, which slot is whose
-and what is on the shelves, but not where the rest was lying, so that goes back to where the
+A save code is about 1,300 characters. It has the money, the upgrades, the repairs, the goals, which slot and jar is whose
+and what is in them, but not where the rest was lying, so that goes back to where the
 earthquake left it.
 
 Both name pieces, slots and goals by number. **Changing the stock, the shelves or their order
 (`SHELVES`, `STACK`, `KINDS`, `varietiesFor`) breaks every saved game,** so bump `VERSION` and
 `PREFIX` in `src/game.ts`. New goals are safe at the end of `GOALS` and nowhere else; the last thing in each says which goal it is
 suggested after. New repairs go at the end of `BROKEN`, and there is no room for a sixteenth.
-Saves and codes from before there were repairs open as they were, with everything broken.
+Saves and codes from before there were repairs or jawbreakers open as they were, with everything broken and all of those
+on the floor. That works because the jawbreakers come after everything else in `varietiesFor`, and the bake drops them last.
 Saves from before the 54 racks (version 2) keep their money and upgrades and get a fresh earthquake.
 
 ## Sharpness
@@ -140,6 +151,7 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/sim/hands.ts` | Grabbing, putting down, shelving, and the powers that move things. |
 | `src/sim/sight.ts` | What the furniture gets in the way of. |
 | `src/game.ts` | Claims, money, repairs, goals, prices, saves and save codes. |
+| `src/sim/jars.ts` | Where the jars are, and where each jawbreaker in one goes. |
 | `src/sim/shelf.ts` | Where every piece on the shelves goes, and which slot a point belongs to. |
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
 | `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
@@ -150,6 +162,7 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/view/atlas.ts` | Puts all of those, and the signs on the racks, on one texture and in one draw call. |
 | `src/view/sharpness.ts` | How many pixels to draw. |
 | `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
+| `src/view/jars.ts` | Draws the glass, the lids, the labels and the bowl. |
 | `src/view/wrappers.ts`, `emblem.ts` | What is printed on every variety, and the picture for each kind on the racks. |
 | `src/view/scene.ts` | Drawing. One InstancedMesh per kind, with every wrapper of it in one layered texture. |
 | `src/view/controls.ts` | Floating joystick, drag to look, WASD and mouse. |
@@ -198,6 +211,9 @@ All of these were learned the slow way, against Rapier 0.21.
   rack being sorted on to gets a second, sharper set laid over them.
 - **Anything new on the floor is a fixture in `STORE`,** so it needs a new bake, and it must not stand
   where people sort. The tests check that every rack can still be walked up to.
+- **A spill of marbles is one big touching group** if you are careless about what counts as touching. They get a real
+  distance test (`closeGroups` in `world.ts`), and no ring of pinned ones round the player, or every step wakes all 400.
+- **The bowl is the first jar.** Until it is full, that jar's numbers are the bowl's.
 - **Posters never say what kind of candy a brand is.** That is the puzzle.
 - **A repair draws the whole room again** (`dress` in `scene.ts`), because nearly all of it is one shape and one
   picture. That is a noticeable pause on a phone, and the white blink is there to cover it. Do not do it for anything that

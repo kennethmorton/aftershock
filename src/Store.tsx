@@ -1,11 +1,13 @@
 // The game's screens over the store: the goal, the money, the register, the list of goals and the menu.
 import { useState } from 'react';
-import { GOALS, HAT, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
+import { GOALS, HAT, JARS, ORDER, REPAIRS, SECRET, SHELVES, UPGRADES, type Upgrade } from './config.ts';
 import type { Engine } from './engine.ts';
-import { TRACKS, canBuy, canBuyHat, garyParts, placed, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
-import { STORE_COUNT } from './sim/items.ts';
+import { TRACKS, away, canBuy, canBuyHat, garyParts, isLocked, priceOf, rates, statOf, valueOf, type Progress } from './game.ts';
+import { PACKED, ROUND, STORE_COUNT, varietyName } from './sim/items.ts';
+import { picture } from './view/wrappers.ts';
 import { Basket } from './Sort.tsx';
 import { PowerButton } from './Play.tsx';
+import { isPhone } from './engine.ts';
 import { copyText } from './copy.ts';
 
 const number = (n: number) => Math.floor(n).toLocaleString('en-US');
@@ -27,6 +29,7 @@ export function Store({ engine }: { engine: Engine }) {
           {next < 0 ? <b>Every goal done</b> : <Goal game={game} goal={next} />}
         </button>
         <p className="money"><b>${number(game.money)}</b><Stars fixed={game.fixed.length} /></p>
+        {floor && engine.state.cup.length > 0 && <Cup engine={engine} />}
       </div>
       {won.length > 0 && <p className="won" role="status" key={won[0]}>{GOALS[won[0]][0]} <b>${GOALS[won[0]][3]}</b></p>}
       {!floor && <button className="leave" onClick={() => engine.undock()}>Step back</button>}
@@ -43,11 +46,26 @@ export function Store({ engine }: { engine: Engine }) {
             {valueOf(game, 'reveal') > 0 && <PowerButton engine={engine} power="reveal" name="X-ray" hotkey="R" seeks />}
             {valueOf(game, 'summon') > 0 && <PowerButton engine={engine} power="summon" name="Summon" hotkey="C" seeks />}
             {valueOf(game, 'magnet') > 0 && <PowerButton engine={engine} power="magnet" name="Magnet" hotkey="F" />}
+            {valueOf(game, 'split') > 0 && <PowerButton engine={engine} power="split" name="Split" hotkey="X" />}
+            {valueOf(game, 'scoop') > 0 && (
+              <button className="power" onClick={engine.scoop}><span>Scoop{!isPhone && <small>V</small>}</span></button>
+            )}
           </div>
         </div>
       )}
       {shopping ? <Shop engine={engine} /> : <Basket engine={engine} />}
     </>
+  );
+}
+
+/** What is in the cup, as it lies, which is in no order at all. Tapping it tips it out. */
+function Cup({ engine }: { engine: Engine }) {
+  const { cup } = engine.state;
+  return (
+    <button className="cup" onClick={engine.spill} aria-label={`Tip out the cup, ${cup.length} of ${engine.cupSize}`}>
+      <span>{cup.map((item) => <img key={item} src={picture(engine.kindOfItem(item))} alt={varietyName(engine.kindOfItem(item))} />)}</span>
+      <small>Cup, {cup.length} of {engine.cupSize}. Tap to tip out</small>
+    </button>
   );
 }
 
@@ -87,7 +105,7 @@ function Goals({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Goals">
       <header>
         <h1>Goals</h1>
-        <span>{number(placed(game))} of {number(STORE_COUNT)} pieces put away</span>
+        <span>{number(away(game))} of {number(STORE_COUNT)} pieces put away</span>
         <button onClick={engine.carryOn}>Close</button>
       </header>
       <ul className="goals">
@@ -104,12 +122,16 @@ function Intro({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Start">
       <h1>So, there was an earthquake</h1>
       <p>
-        {number(STORE_COUNT)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
+        {number(PACKED)} pieces of candy are on the floor, and the racks are bare. Pick things up and take them to
         the rack for that kind of candy. Any empty slot on it will do. The first thing in a slot decides what the slot is for, and every brand fills a few.
       </p>
       <p>
         The store is in pieces too. Walk up to a price tag to pay for what it hangs by. The better the place looks, the more
         every piece is worth.
+      </p>
+      <p>
+        There are also {number(ROUND)} jawbreakers. They go in jars, in ten sorts that look like five. You will want to leave
+        those for a bit.
       </p>
       <p>The wrappers do not say what is inside. Good luck.</p>
       <button className="go" onClick={engine.carryOn}>Start picking up</button>
@@ -130,7 +152,7 @@ function Finished({ engine }: { engine: Engine }) {
     <section className="sheet" aria-label="Finished">
       <h1>The store is back in order</h1>
       <p>
-        {number(STORE_COUNT)} pieces on {SHELVES.length} racks in {clock(seconds)}. You walked {number(tally.walked)} metres and
+        {number(STORE_COUNT)} pieces on {SHELVES.length} racks and in {JARS.count} jars in {clock(seconds)}. You walked {number(tally.walked)} metres and
         were wrong {number(tally.wrong)} times.
       </p>
       <p>
@@ -176,7 +198,7 @@ function Offer({ game, upgrade, onBuy }: { game: Progress; upgrade: Upgrade; onB
     <div className="offer">
       <div>
         <strong>{name}</strong> <small>{what}</small>
-        <span>{price === null ? show(level) : `${show(level)} → ${show(level + 1)}`}</span>
+        <span>{isLocked(game, upgrade) ? 'Not until you have filled the bowl by hand' : price === null ? show(level) : `${show(level)} → ${show(level + 1)}`}</span>
         <i aria-label={`Level ${level} of ${prices.length}`}>{prices.map((_, n) => <u key={n} className={n < level ? 'on' : undefined} />)}</i>
       </div>
       <button className="go" disabled={!canBuy(game, upgrade)} onClick={onBuy}>{price === null ? 'Got it all' : `$${price}`}</button>

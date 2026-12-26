@@ -159,14 +159,34 @@ function chocolate(g: Brush, index: number, text: string) {
   name(g, text, 117, 86, 122, 36, `hsl(${hue} 60% 22%)`);
 }
 
-/** Two near-identical candies share five colours. One has a slightly paler band. */
+/** Red, yellow, green, blue, purple. */
+const BALLS = ['#dd2f45', '#f3b51f', '#2f9d57', '#2f74d6', '#8d4cc4'];
+/**
+ * Five colours, each with a picture of its own for anybody who cannot tell them apart. There are two candies
+ * in all five, and the only difference is that one has its picture filled in and the other only has the outline.
+ */
 function sphere(g: Brush, index: number) {
-  const hue = (index % 5) * 72 + 8;
-  g.fillStyle = `hsl(${hue} 78% 52%)`;
+  const colour = index % 5;
+  g.fillStyle = BALLS[colour];
   g.fillRect(0, 0, 64, 64);
-  if (index < 5) return;
-  g.fillStyle = `hsl(${hue} 78% 62%)`;
-  g.fillRect(0, 26, 64, 12);
+  g.fillStyle = g.strokeStyle = colour === 1 ? '#5a3300' : CREAM;
+  g.lineWidth = 5;
+  g.lineJoin = 'round';
+  g.beginPath();
+  const points = (many: number, turn: number, r: number, inner = r) => {
+    for (let n = 0; n < many; n++) {
+      const a = (n / many) * Math.PI * 2 + turn;
+      g.lineTo(32 + (n % 2 ? inner : r) * Math.sin(a), 32 - (n % 2 ? inner : r) * Math.cos(a));
+    }
+    g.closePath();
+  };
+  if (colour === 0) g.arc(32, 32, 13, 0, 7);
+  else if (colour === 1) points(10, 0, 19, 9);
+  else if (colour === 2) points(3, 0, 18);
+  else if (colour === 3) points(4, Math.PI / 4, 18);
+  else points(8, 0, 19, 6);
+  if (index < 5) g.fill();
+  g.stroke();
 }
 
 /** Wrappers are designed at one size and painted at this many times it. */

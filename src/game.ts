@@ -1,8 +1,8 @@
 // The rules: which slot takes what, what a piece pays, what upgrades cost, the goals, and what a saved
 // game looks like. No DOM.
-import { GOALS, HAT, MONEY, RATING, REPAIRS, SHELVES, STACK, UPGRADES, type Job, type Repair, type Stat, type Upgrade } from './config.ts';
+import { GOALS, HAT, JARS, LOCKED, MONEY, RATING, REPAIRS, SHELVES, STACK, UPGRADES, type Job, type Repair, type Stat, type Upgrade } from './config.ts';
 import { HELD, SHELVED, fits } from './sim/hands.ts';
-import { STORE_COUNT, VARIETIES, kindOf, slotful, varietiesFor } from './sim/items.ts';
+import { PACKED, ROUNDS, STORE_COUNT, VARIETIES, isRound, kindOf, slotful, varietiesFor } from './sim/items.ts';
 import { SLOTS, kindAt, slotsOf } from './sim/shelf.ts';
 import type { Restore, Tuning } from './sim/protocol.ts';
 import { STRIDE } from './sim/stock.ts';
@@ -24,6 +24,8 @@ export interface Tally {
   streak: number;
   run: number;
   wrong: number;
+  /** Times Split has worked. */
+  splits: number;
 }
 export interface Progress {
   money: number;
@@ -36,6 +38,13 @@ export interface Progress {
   claims: number[];
   /** Pieces in each slot. */
   counts: number[];
+  /**
+   * The same for the jars, and whether the bowl has been filled. Until it has, the first jar's numbers are
+   * the bowl's, because that is where they end up.
+   */
+  jars: number[];
+  jarred: number[];
+  bowl: boolean;
   tally: Tally;
   /** Goals that have paid out, by their place in GOALS. */
   paid: number[];
@@ -44,12 +53,16 @@ export interface Progress {
 }
 
 export const TRACKS = Object.keys(UPGRADES) as Upgrade[];
-const COUNTED: (keyof Tally)[] = ['grabbed', 'walked', 'tipped', 'pulled', 'revealed', 'summoned', 'haul', 'streak', 'run', 'wrong'];
+/** What was there before the jars were. Save codes have these first and the rest at the end. */
+const FIRST_TRACKS = TRACKS.filter((u) => !LOCKED.has(u));
+const FIRST_COUNTED: (keyof Tally)[] = ['grabbed', 'walked', 'tipped', 'pulled', 'revealed', 'summoned', 'haul', 'streak', 'run', 'wrong'];
+const COUNTED: (keyof Tally)[] = [...FIRST_COUNTED, 'splits'];
 const levels = (of: (u: Upgrade) => number) => Object.fromEntries(TRACKS.map((u) => [u, of(u)])) as Record<Upgrade, number>;
 const tally = (of: (c: keyof Tally) => number) => Object.fromEntries(COUNTED.map((c) => [c, of(c)])) as unknown as Tally;
 
 export const newGame = (): Progress => ({
-  money: 0, levels: levels(() => 0), fixed: [], hat: false, claims: SLOTS.map(() => -1), counts: SLOTS.map(() => 0), tally: tally(() => 0),
+  money: 0, levels: levels(() => 0), fixed: [], hat: false, claims: SLOTS.map(() => -1), counts: SLOTS.map(() => 0),
+  jars: new Array<number>(JARS.count).fill(-1), jarred: new Array<number>(JARS.count).fill(0), bowl: false, tally: tally(() => 0),
   paid: [], seconds: 0,
 });
 
@@ -58,15 +71,19 @@ export const newGame = (): Progress => ({
 export const valueOf = (p: Progress, upgrade: Upgrade) => UPGRADES[upgrade].values[p.levels[upgrade]];
 /** What the next level costs, or null when there is none. */
 export const priceOf = (p: Progress, upgrade: Upgrade): number | null => UPGRADES[upgrade].prices[p.levels[upgrade]] ?? null;
-export const canBuy = (p: Progress, upgrade: Upgrade) => (priceOf(p, upgrade) ?? Infinity) <= p.money;
+/** Nobody gets help with the jawbreakers until they know what they are being helped with. */
+export const isLocked = (p: Progress, upgrade: Upgrade) => LOCKED.has(upgrade) && !p.bowl;
+export const canBuy = (p: Progress, upgrade: Upgrade) => !isLocked(p, upgrade) && (priceOf(p, upgrade) ?? Infinity) <= p.money;
 
 export function buy(p: Progress, upgrade: Upgrade): Progress {
   if (!canBuy(p, upgrade)) return p;
   return { ...p, money: p.money - priceOf(p, upgrade)!, levels: { ...p.levels, [upgrade]: p.levels[upgrade] + 1 } };
 }
+/** Jawbreakers the player can carry. */
+export const cupOf = (p: Progress) => Math.max(JARS.cup, valueOf(p, 'scoop'));
 export const tuningOf = (p: Progress): Tuning => ({
   speed: valueOf(p, 'speed'), capacity: valueOf(p, 'capacity'), reach: valueOf(p, 'reach'), pull: valueOf(p, 'magnet'),
-  call: valueOf(p, 'summon'),
+  call: valueOf(p, 'summon'), cup: cupOf(p), scoop: valueOf(p, 'scoop'), split: valueOf(p, 'split'),
 });
 
 // Shelves
@@ -75,8 +92,11 @@ export const isFull = (p: Progress, slot: number) => p.claims[slot] >= 0 && p.co
 /** Whether anything has been put on a shelf yet. */
 const isOpen = (p: Progress, shelf: number) => slotsOf(shelf).some((slot) => p.claims[slot] >= 0);
 export const shelfDone = (p: Progress, shelf: number) => slotsOf(shelf).every((slot) => isFull(p, slot));
+/** Pieces on the racks, jawbreakers in the jars, and both. */
 export const placed = (p: Progress) => p.counts.reduce((a, b) => a + b, 0);
-export const allDone = (p: Progress) => placed(p) === STORE_COUNT;
+export const inJars = (p: Progress) => p.jarred.reduce((a, b) => a + b, 0);
+export const away = (p: Progress) => placed(p) + inJars(p);
+export const allDone = (p: Progress) => away(p) === STORE_COUNT;
 
 /** Every slot a variety would be let into now. */
 export const homes = (p: Progress, variety: number, among: number[] = SLOTS_FOR[kindOf(variety)] ?? []) =>
@@ -146,6 +166,37 @@ export function pay(p: Progress, slot: number, variety: number, count: number, h
   };
 }
 
+// Jars
+
+/** What a jar takes now, given that the bowl counts as the first one until it is full. */
+export const jarRoom = (p: Progress, jar: number) => (p.bowl ? JARS.holds : jar ? 0 : JARS.bowl) - p.jarred[jar];
+/**
+ * What tipping some jawbreakers into a jar would make it: what it is already, or else whichever of them there
+ * is most of that has no jar yet. Null if there is no point.
+ */
+export function jarFor(p: Progress, jar: number, varieties: number[]): number | null {
+  const own = p.jars[jar];
+  if (jarRoom(p, jar) <= 0) return null;
+  if (own >= 0) return varieties.includes(own) ? own : null;
+  const free = varieties.filter((v) => !p.jars.includes(v));
+  const many = (v: number) => free.filter((x) => x === v).length;
+  return free.length ? free.reduce((a, b) => (many(b) > many(a) ? b : a)) : null;
+}
+/** One has landed in a jar, making `count` there. They are small, so it takes a few to be worth a piece. */
+export function payJar(p: Progress, jar: number, variety: number, count: number): { progress: Progress; money: number; finished: 'one' | 'bowl' | 'jar' } {
+  const rate = rates(p);
+  const full = count === JARS.holds;
+  const money = (count % JARS.each ? 0 : rate.piece) + (full ? rate.slot * 5 + MONEY.jar : 0);
+  const bowl = p.bowl || count === JARS.bowl;
+  return {
+    progress: {
+      ...p, bowl, money: p.money + money,
+      jars: p.jars.map((v, i) => (i === jar ? variety : v)), jarred: p.jarred.map((n, i) => (i === jar ? count : n)),
+    },
+    money, finished: full ? 'jar' : bowl && !p.bowl ? 'bowl' : 'one',
+  };
+}
+
 // Goals
 
 /** How far along each thing that goals count is. */
@@ -161,6 +212,9 @@ export function statOf(p: Progress, stat: Stat): number {
     case 'fixed': return p.fixed.length;
     case 'gary': return garyParts(p);
     case 'hat': return p.hat ? 1 : 0;
+    case 'round': return inJars(p);
+    case 'bowl': return p.bowl ? 1 : 0;
+    case 'jars': return p.jarred.filter((n) => n === JARS.holds).length;
     default: return stat in STACK ? p.counts.reduce((sum, n, slot) => sum + (kindAt(slot) === stat ? n : 0), 0) : p.tally[stat as keyof Tally];
   }
 }
@@ -189,8 +243,10 @@ function toText(bytes: Uint8Array): string {
 }
 const toBytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-/** Everything, down to where each piece is lying. About 60 KB. */
-export function write({ progress, where, poses, loose }: Omit<Saved, 'claims' | 'counts'>): string {
+/** What the page has to hand over. The rest of a Restore is in the progress. */
+export type Kept = Pick<Saved, 'progress' | 'where' | 'poses' | 'loose'>;
+/** Everything, down to where each piece is lying. About 90 KB. */
+export function write({ progress, where, poses, loose }: Kept): string {
   const packed = new Int16Array(STORE_COUNT * STRIDE);
   if (poses) {
     for (let i = 0; i < STORE_COUNT; i++) {
@@ -206,21 +262,24 @@ export function write({ progress, where, poses, loose }: Omit<Saved, 'claims' | 
   });
 }
 
-/** Reads what write() wrote. Null if it is not one of ours, or from a store with different stock. */
+/** Reads what write() wrote. Null if it is not one of ours, or from a store with different stock. One from before the jars only knows about the rest. */
 export function read(text: string | null): Saved | null {
   try {
     const s = JSON.parse(text ?? 'null');
     if (s?.version === 2) return moved(s);
     if (s?.version !== VERSION) return null;
-    const where = toBytes(s.where);
-    if (where.length !== STORE_COUNT || where.some((w) => w > SHELVED)) return null;
+    const said = toBytes(s.where);
+    if (![PACKED, STORE_COUNT].includes(said.length) || said.some((w) => w > SHELVED)) return null;
+    const old = said.length === PACKED;
+    const where = new Uint8Array(STORE_COUNT);
+    where.set(said);
     let poses: Float32Array | null = null;
     if (s.poses) {
       const packed = new Int16Array(toBytes(s.poses).buffer);
-      if (packed.length !== STORE_COUNT * STRIDE) return null;
+      if (packed.length !== said.length * STRIDE) return null;
       poses = Float32Array.from(packed, (n, o) => (o % STRIDE < 3 ? n / FINE : n / 32767));
     }
-    return checked(s, where, poses, !!s.loose);
+    return checked(s, where, poses, !!s.loose || old);
   } catch {
     return null;
   }
@@ -241,7 +300,8 @@ const boughtIn = (s: Partial<Progress>) => levels((u) => whole(s.levels?.[u], UP
 /** A save from before the store had so many racks. Nothing on them fits any more, but the shopping was honest. */
 function moved(s: Partial<Progress>): Saved {
   const progress = { ...newGame(), money: whole(s.money, 1e6), levels: boughtIn(s) };
-  return { progress, where: new Uint8Array(STORE_COUNT), claims: progress.claims, counts: progress.counts, poses: null, loose: false };
+  const { claims, counts, jars, jarred, bowl } = progress;
+  return { progress, where: new Uint8Array(STORE_COUNT), claims, counts, jars, jarred, bowl, poses: null, loose: false };
 }
 
 /** Puts a save back together, making sure that no part of it disagrees with another. */
@@ -270,14 +330,30 @@ function checked(s: Partial<Progress>, where: Uint8Array, poses: Float32Array | 
     });
     SLOTS.forEach((_, slot) => left[v] && put(slot, v, slotful(kindAt(slot))));
   });
+  const round = jarsIn(s, left);
   return {
-    where, poses, loose, claims, counts,
+    where, poses, loose, claims, counts, ...round,
     progress: {
-      money: whole(s.money, 1e6), levels: boughtIn(s), ...fixedIn(s), claims, counts,
+      money: whole(s.money, 1e6), levels: boughtIn(s), ...fixedIn(s), claims, counts, ...round,
       tally: tally((c) => whole(s.tally?.[c], 1e7)), seconds: whole(s.seconds, 1e7),
       paid: [...new Set(s.paid ?? [])].filter((goal) => GOALS[goal]),
     },
   };
+}
+
+/** The jars, going by how many of each sort are away. They keep the jars they said they had, if that makes sense. */
+function jarsIn(s: Partial<Progress>, left: number[]): Pick<Progress, 'jars' | 'jarred' | 'bowl'> {
+  const { jars, jarred } = newGame();
+  const has = ROUNDS.filter((v) => left[v] > 0);
+  for (const v of has) {
+    const said = s.jars?.indexOf(v) ?? -1;
+    if (said >= 0 && said < JARS.count && jars[said] < 0) jars[said] = v;
+  }
+  for (const v of has) if (!jars.includes(v)) jars[jars.indexOf(-1)] = v;
+  jars.forEach((v, jar) => (jarred[jar] = v < 0 ? 0 : left[v]));
+  // More than fits in the bowl, or in anything but the first jar, can only have got there after it was filled.
+  const bowl = !!s.bowl || jarred[0] >= JARS.bowl || jarred.some((n, jar) => jar > 0 && n > 0);
+  return { jars, jarred, bowl };
 }
 
 const PREFIX = 'AFTERSHOCK3-';
@@ -285,9 +361,13 @@ const PREFIX = 'AFTERSHOCK3-';
 const FIXED_AT = 112;
 const HAT_AT = 127;
 /** The numbers in a code, then a byte per level, a byte and a half per slot, a bit per goal, and a bit per piece. */
-const numbers = (p: Progress) => [p.money, p.seconds, ...COUNTED.map((c) => p.tally[c])];
-const PARTS = { check: 2, numbers: (2 + COUNTED.length) * 4, levels: TRACKS.length, claims: SLOTS.length, counts: Math.ceil(SLOTS.length / 2), goals: 16, pieces: Math.ceil(STORE_COUNT / 8) };
-const SIZE = Object.values(PARTS).reduce((a, b) => a + b, 0);
+const numbers = (p: Progress) => [p.money, p.seconds, ...FIRST_COUNTED.map((c) => p.tally[c])];
+const PARTS = { check: 2, numbers: (2 + FIRST_COUNTED.length) * 4, levels: FIRST_TRACKS.length, claims: SLOTS.length, counts: Math.ceil(SLOTS.length / 2), goals: 16, pieces: Math.ceil(PACKED / 8) };
+/** Then, since there have been jars: a byte for whose each one is and one for how full, the bowl, the new levels, and the new count. */
+const JAR_PARTS = { jars: JARS.count, jarred: JARS.count, bowl: 1, levels: LOCKED.size, splits: 4 };
+const sum = (parts: Record<string, number>) => Object.values(parts).reduce((a, b) => a + b, 0);
+const OLD_SIZE = sum(PARTS);
+const SIZE = OLD_SIZE + sum(JAR_PARTS);
 /** A tiny check that a pasted code came through whole. */
 const sumOf = (bytes: Uint8Array) => bytes.reduce((sum, b) => (sum * 31 + b) & 0xffff, 7);
 const setBit = (bytes: Uint8Array, at: number, n: number) => (bytes[at + (n >> 3)] |= 1 << (n & 7));
@@ -305,7 +385,7 @@ export function toCode(p: Progress, where: Uint8Array): string {
     view.setUint32(at, Math.floor(n));
     at += 4;
   }
-  for (const u of TRACKS) bytes[at++] = p.levels[u];
+  for (const u of FIRST_TRACKS) bytes[at++] = p.levels[u];
   for (const v of p.claims) bytes[at++] = v < 0 ? 255 : v;
   // No slot holds more than 15.
   p.counts.forEach((n, slot) => (bytes[at + (slot >> 1)] |= n << ((slot & 1) * 4)));
@@ -314,7 +394,13 @@ export function toCode(p: Progress, where: Uint8Array): string {
   REPAIRS.forEach(({ id }, n) => p.fixed.includes(id) && setBit(bytes, at, FIXED_AT + n));
   if (p.hat) setBit(bytes, at, HAT_AT);
   at += PARTS.goals;
-  where.forEach((place, i) => place === SHELVED && setBit(bytes, at, i));
+  where.forEach((place, i) => place === SHELVED && i < PACKED && setBit(bytes, at, i));
+  at += PARTS.pieces;
+  for (const v of p.jars) bytes[at++] = v < 0 ? 255 : v;
+  for (const n of p.jarred) bytes[at++] = n;
+  bytes[at++] = p.bowl ? 1 : 0;
+  for (const u of LOCKED) bytes[at++] = p.levels[u];
+  view.setUint32(at, p.tally.splits);
   view.setUint16(0, sumOf(bytes.subarray(PARTS.check)));
   return PREFIX + toText(bytes);
 }
@@ -325,13 +411,13 @@ export function fromCode(code: string): Saved | null {
     if (!text.startsWith(PREFIX)) return null;
     const bytes = toBytes(text.slice(PREFIX.length));
     const view = new DataView(bytes.buffer);
-    if (bytes.length !== SIZE || view.getUint16(0) !== sumOf(bytes.subarray(PARTS.check))) return null;
+    if (![OLD_SIZE, SIZE].includes(bytes.length) || view.getUint16(0) !== sumOf(bytes.subarray(PARTS.check))) return null;
     let at = PARTS.check;
     const number = () => view.getUint32((at += 4) - 4);
     const money = number();
     const seconds = number();
-    const counted = tally(number);
-    const bought = levels(() => bytes[at++]);
+    const counted = tally((c) => (FIRST_COUNTED.includes(c) ? number() : 0));
+    const bought = levels((u) => (LOCKED.has(u) ? 0 : bytes[at++]));
     const claims = SLOTS.map(() => (bytes[at] === 255 ? (at++, -1) : bytes[at++]));
     const counts = SLOTS.map((_, slot) => (bytes[at + (slot >> 1)] >> ((slot & 1) * 4)) & 15);
     at += PARTS.counts;
@@ -339,8 +425,21 @@ export function fromCode(code: string): Saved | null {
     const fixed = REPAIRS.flatMap(({ id }, n) => (getBit(bytes, at, FIXED_AT + n) ? [id] : []));
     const hat = !!getBit(bytes, at, HAT_AT);
     at += PARTS.goals;
-    const where = Uint8Array.from({ length: STORE_COUNT }, (_, i) => (getBit(bytes, at, i) ? SHELVED : 0));
-    return checked({ money, seconds, tally: counted, levels: bought, fixed, hat, claims, counts, paid }, where, null, true);
+    const where = Uint8Array.from({ length: STORE_COUNT }, (_, i) => (i < PACKED && getBit(bytes, at, i) ? SHELVED : 0));
+    at += PARTS.pieces;
+    const progress: Partial<Progress> = { money, seconds, tally: counted, levels: bought, fixed, hat, claims, counts, paid };
+    if (bytes.length === SIZE) {
+      const jars = Array.from({ length: JARS.count }, () => bytes[at++]);
+      const jarred = jars.map(() => bytes[at++]);
+      progress.jars = jars.map((v) => (v === 255 ? -1 : v));
+      progress.bowl = !!bytes[at++];
+      for (const u of LOCKED) bought[u] = bytes[at++];
+      counted.splits = view.getUint32(at);
+      // One jawbreaker is as good as another, so a code only says how many. The first ones will do.
+      const left = VARIETIES.map((_, v) => jarred[jars.indexOf(v)] ?? 0);
+      KINDS_OF_ITEM.forEach((v, i) => isRound(v) && left[v]-- > 0 && (where[i] = SHELVED));
+    }
+    return checked(progress, where, null, true);
   } catch {
     return null;
   }
@@ -353,7 +452,7 @@ let spare: string | null = null;
  * Local storage and not IndexedDB, because it writes before it returns. A phone that is being put away
  * does not wait for anything slower. Returns whether it was kept.
  */
-export function keep(saved: Omit<Saved, 'claims' | 'counts'>): boolean {
+export function keep(saved: Kept): boolean {
   spare = write(saved);
   try {
     localStorage.setItem(KEY, spare);

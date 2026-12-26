@@ -1,7 +1,7 @@
 // Drawing. One InstancedMesh per kind of candy, one directional light with no shadows, four walls and a floor.
 import {
   BackSide, BoxGeometry, CapsuleGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, Group, HemisphereLight,
-  IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
+  InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
   RepeatWrapping, RingGeometry, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
 } from 'three';
 import { SHELVES, VIEW, type Job, type Repair, type Room } from '../config.ts';
@@ -12,6 +12,7 @@ import { Atlas } from './atlas.ts';
 import type { Pose } from './camera.ts';
 import { decorate, type Fixed } from './decor.ts';
 import { Fittings } from './fittings.ts';
+import { Jars, jarSigns } from './jars.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
 import { Compass, Ghosts, Racks, dispose, furniture, rackSigns } from './shelf.ts';
@@ -20,11 +21,24 @@ import { wrapperSheet, wrapperTexture } from './wrappers.ts';
 
 const SKY = '#f7e6d3';
 
+/** A cube blown up into a ball, so that all six sides of it have the picture on. */
+function ball(radius: number): BufferGeometry {
+  const shape = new BoxGeometry(1, 1, 1, 3, 3, 3);
+  const { position, normal } = shape.attributes;
+  const v = new Vector3();
+  for (let i = 0; i < position.count; i++) {
+    v.fromBufferAttribute(position, i).normalize();
+    normal.setXYZ(i, v.x, v.y, v.z);
+    position.setXYZ(i, v.x * radius, v.y * radius, v.z * radius);
+  }
+  return shape;
+}
+
 function geometryFor(shape: Shape): BufferGeometry {
   switch (shape.kind) {
     case 'box': return new BoxGeometry(shape.x * 2, shape.y * 2, shape.z * 2);
     case 'capsule': return new CapsuleGeometry(shape.radius, shape.half * 2, 2, 8);
-    case 'sphere': return new IcosahedronGeometry(shape.radius, 1);
+    case 'sphere': return ball(shape.radius);
   }
 }
 
@@ -135,6 +149,7 @@ export class StoreView {
   private lamp = new DirectionalLight('#ffffff', 1.5);
   /** What changes on the racks. There are none in the stress test. */
   racks: Racks | null = null;
+  jars: Jars | null = null;
   private dockedAt = 0;
   private ghosts = new Ghosts();
   readonly compass = new Compass();
@@ -170,8 +185,13 @@ export class StoreView {
       this.scene.remove(this.racks.group);
       dispose(this.racks.group);
     }
+    if (this.jars) {
+      this.scene.remove(this.jars.group);
+      dispose(this.jars.group);
+    }
     this.racks = room.fixtures.length ? new Racks(this.renderer) : null;
-    if (this.racks) this.scene.add(this.racks.group);
+    this.jars = this.racks && new Jars(room.wallHeight);
+    if (this.racks) this.scene.add(this.racks.group, this.jars!.group);
     this.dress(done, left);
   }
 
@@ -189,6 +209,7 @@ export class StoreView {
     if (this.racks) {
       const atlas = new Atlas();
       rackSigns(atlas);
+      jarSigns(atlas, room.wallHeight);
       decorate(atlas, room, fixed);
       this.fittings = new Fittings(fixed, room.wallHeight, room.fixtures.find((f) => f.look === 'bear'));
       this.room.add(furniture(room, fixed), atlas.build());

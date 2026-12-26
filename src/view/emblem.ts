@@ -77,6 +77,12 @@ export function emblem(g: Brush, kind: string, x: number, y: number, r: number, 
       dot(-11, 11, 32);
       dot(-11, 11, 11, back);
       break;
+    case 'sphere':
+      // Three, in a heap.
+      for (const [px, py] of [[0, -22], [-23, 18], [23, 18]]) dot(px, py, 25, back);
+      for (const [px, py] of [[0, -22], [-23, 18], [23, 18]]) dot(px, py, 21);
+      for (const [px, py] of [[0, -22], [-23, 18], [23, 18]]) dot(px - 7, py - 7, 5, back);
+      break;
     default:
       // A heart-shaped box with a ribbon round it.
       shape(() => {

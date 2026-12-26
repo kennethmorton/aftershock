@@ -1,6 +1,6 @@
 // Where everything is lying. An item is seven floats: x y z, then a quaternion x y z w.
-import { HEAP, REGISTER, SHELVES, STORE, WRECK, type Layout } from '../config.ts';
-import { rng } from './items.ts';
+import { HEAP, REGISTER, SHELVES, SPILLS, STORE, WRECK, type Layout } from '../config.ts';
+import { PACKED, ROUND, rng } from './items.ts';
 import { toLocal, widthOf } from './shelf.ts';
 
 export const STRIDE = 7;
@@ -17,9 +17,9 @@ export function heapCentres(heaps: number): [number, number][] {
   return all.sort((a, b) => Math.hypot(...a) - Math.hypot(...b) || a[0] - b[0] || a[1] - b[1]).slice(0, heaps);
 }
 
-/** Items hung in the air above where they should land, for scripts/bake.ts to drop. */
+/** Items hung in the air above where they should land, for scripts/bake.ts to drop. In the store, only what goes on racks. */
 export function hang(count: number, layout: Layout): Float32Array {
-  if (layout === 'store') return hangStore(count);
+  if (layout === 'store') return hangStore(PACKED);
   const random = rng(count * 31 + (layout === 'pile' ? 7 : 0));
   const out = new Float32Array(count * STRIDE);
   const centres = layout === 'pile' ? [[0, 0]] : heapCentres(Math.ceil(count / HEAP.size));
@@ -105,6 +105,23 @@ function hangStore(count: number): Float32Array {
       out[o + 2] = z;
     }
     tumble(random, out, o + 3);
+  }
+  return out;
+}
+
+/** The jawbreakers, hung over the three places where they were spilled. They go in after the rest has settled. */
+export function hangRound(): Float32Array {
+  const random = rng(77);
+  const out = new Float32Array(ROUND * STRIDE);
+  for (let i = 0; i < ROUND; i++) {
+    const [x, z] = SPILLS.at[Math.floor(i / SPILLS.size)];
+    const n = i % SPILLS.size;
+    // Evenly spread, but for a bit of jitter that is too small to make two overlap.
+    const r = SPILLS.radius * Math.sqrt((n + 0.5) / SPILLS.size);
+    out[i * STRIDE] = x + r * Math.cos(n * 2.39996) + (random() - 0.5) * 0.06;
+    out[i * STRIDE + 1] = 0.5 + random() * 0.4;
+    out[i * STRIDE + 2] = z + r * Math.sin(n * 2.39996) + (random() - 0.5) * 0.06;
+    tumble(random, out, i * STRIDE + 3);
   }
   return out;
 }

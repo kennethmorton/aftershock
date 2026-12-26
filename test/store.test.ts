@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BUDGET, PLAYER, REGISTER, REPAIRS, SHELF, SHELVES, STACK, STORE, TAG } from '../src/config.ts';
+import { BUDGET, JARS, PLAYER, REGISTER, REPAIRS, SHELF, SHELVES, SPILLS, STACK, STORE, TAG } from '../src/config.ts';
 import { homes, newGame } from '../src/game.ts';
 import { HELD, Hands, Nearby, SHELVED } from '../src/sim/hands.ts';
-import { STORE_COUNT, kindOf, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
+import { PACKED, ROUNDS, STORE_COUNT, isRound, kindOf, slotful, sphereColour, stockOf, varietiesFor } from '../src/sim/items.ts';
+import { inJar, jarAt, jarUnder } from '../src/sim/jars.ts';
 import { SLOTS, facing, kindAt, slotAt, slotsOf, spot, standing, toLocal, toWorld, widthOf } from '../src/sim/shelf.ts';
 import { STRIDE, bakeName } from '../src/sim/stock.ts';
 import { insideAny, sees } from '../src/sim/sight.ts';
@@ -15,13 +16,15 @@ const varieties = varietiesFor(STORE_COUNT, 'store');
 const baked = new Float32Array(new Uint8Array(readFileSync(new URL(`../public/bake/${bakeName(STORE_COUNT, 'store')}`, import.meta.url))).buffer);
 const { halfX, halfZ, fixtures } = STORE;
 
-function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number[]; counts?: number[] } = {}) {
+function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number[]; counts?: number[]; jars?: number[]; jarred?: number[]; bowl?: boolean } = {}) {
   const { where, claims = newGame().claims, counts = newGame().counts, dormant = true } = options;
   const world = new StoreWorld(varieties, baked, {
     asleep: !where, dormant: dormant && !where, room: STORE, away: where && ((i) => where[i] !== 0),
   });
   const hands = new Hands(world, varieties);
-  if (where) hands.restore(where, claims, counts);
+  Object.assign(hands, { cupSize: 40, scoopful: 40, reach: 2.2 });
+  const { jars, jarred, bowl } = { ...newGame(), ...options };
+  if (where) hands.restore({ where, claims, counts, jars, jarred, bowl });
   const run = (steps: number) => {
     for (let i = 0; i < steps; i++) {
       hands.step();
@@ -55,9 +58,9 @@ function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number
 const allOf = (kind: string) => [...new Set(varieties)].filter((v) => kindOf(v) === kind).sort((a, b) => a - b);
 
 test('the stock fills every slot exactly', () => {
-  assert.ok(STORE_COUNT > 2500 && STORE_COUNT <= 3500, String(STORE_COUNT));
+  assert.ok(PACKED > 2500 && PACKED <= 3500, String(PACKED));
   SHELVES.forEach((s, shelf) => assert.equal(slotsOf(shelf).length, s.columns * SHELF.boards.length));
-  for (const v of new Set(varieties)) assert.equal(varieties.filter((x) => x === v).length, stockOf(v));
+  for (const v of new Set(varieties.slice(0, PACKED))) assert.equal(varieties.filter((x) => x === v).length, stockOf(v));
 });
 
 test('no two places on a shelf overlap, and all are inside it', () => {
@@ -261,6 +264,149 @@ test('the magnet does not pull through walls, and takes no more than it was boug
   assert.ok(hands.basket.length > 3);
   for (const i of hands.basket.slice(3)) assert.ok(sees(fixtures, [player.x, PLAYER.eye, player.z], before.get(i)!), `piece ${i} came through the wall`);
   world.free();
+});
+
+// Jawbreakers
+
+const RADIUS = 0.018;
+const middleOf = (jar: number): [number, number, number] => [jarAt(jar)[0], jarAt(jar)[1] + JARS.height / 2, jarAt(jar)[2]];
+
+test('every place in a jar and in the bowl is inside it and clear of the others', () => {
+  const pots = [...Array.from({ length: JARS.count }, (_, jar) => Array.from({ length: JARS.holds }, (_, n) => inJar(jar, n))), Array.from({ length: JARS.bowl }, (_, n) => inJar(0, n, true))];
+  pots.forEach((all, jar) => {
+    if (jar < JARS.count) {
+      const [x, y, z] = jarAt(jar);
+      for (const at of all) assert.ok(Math.hypot(at[0] - x, at[2] - z) + RADIUS < JARS.radius && at[1] - RADIUS > y && at[1] + RADIUS < y + JARS.height, `${jar}: ${at}`);
+      // On the counter, and seen from in front of it over the row in front.
+      assert.ok(Math.abs(x - JARS.x) + JARS.radius < 1.1 && Math.abs(z - JARS.z) + JARS.radius < 0.3);
+      const eye: [number, number, number] = [x + 0.2, PLAYER.eye, JARS.z - 1.6];
+      const dir = middleOf(jar).map((c, k) => c - eye[k]);
+      const far = Math.hypot(...dir);
+      assert.equal(jarUnder(eye, dir.map((d) => d / far)).jar, jar);
+    }
+    all.forEach((one, i) => all.slice(i + 1).forEach((two) => assert.ok(Math.hypot(one[0] - two[0], one[1] - two[1], one[2] - two[2]) > RADIUS * 2 - 0.002, `${jar} ${one} ${two}`)));
+  });
+  assert.ok(fixtures.some((f) => f.look === 'counter' && f.x === JARS.x && f.z === JARS.z && f.height === JARS.counter));
+});
+
+/** Numbers of the first few jawbreakers of a sort. */
+const some = (v: number, many: number) => Array.from(varieties.keys()).filter((i) => varieties[i] === v).slice(0, many);
+
+test('the bowl is filled by hand, the wrong ones bounce, and then it is emptied into the first jar', () => {
+  const { world, hands, run, at, sound } = setup();
+  const [red, yellow] = ROUNDS;
+  world.player.x = 3;
+  world.player.z = 0.4;
+  for (const i of [...some(red, 7), ...some(yellow, 5)]) assert.ok(hands.grab(i));
+  run(30);
+  assert.equal(hands.cup.length, 12);
+  assert.equal(hands.basket.length, 0, 'jawbreakers in the basket');
+  assert.equal(hands.pour(4, red), -1, 'the lids are on');
+  assert.equal(hands.pour(0, red), 7);
+  assert.equal(hands.cup.length, 0);
+  run(90);
+  assert.equal(hands.poured.length, 7);
+  // The others are on the floor in front, and no further.
+  for (const i of some(yellow, 5)) assert.ok(world.lying(i) && at(i)[1] < 0.3 && Math.hypot(at(i)[0] - 2.4, at(i)[2] - 0.9) < 1, `${at(i)}`);
+  assert.equal(hands.pour(0, red), -1, 'nothing to pour');
+  for (const i of some(red, 40).slice(7, 27)) hands.grab(i);
+  run(40);
+  assert.equal(hands.pour(0, yellow), -1, 'the bowl is red');
+  assert.equal(hands.pour(0, red), 13, 'the bowl took more than it holds');
+  run(260);
+  assert.deepEqual(hands.poured.map((p) => p.count), Array.from({ length: JARS.bowl }, (_, n) => n + 1));
+  hands.poured.forEach(({ item }, n) => inJar(0, n).forEach((c, k) => assert.ok(Math.abs(at(item)[k] - c) < 1e-5, 'not in the jar')));
+  // Now any jar will do, but red has one.
+  for (const i of [...some(yellow, 3), ...some(red, 40).slice(27, 30)]) hands.grab(i);
+  run(40);
+  assert.equal(hands.pour(6, red), -1);
+  assert.equal(hands.pour(6, yellow), 3);
+  run(120);
+  sound();
+  world.free();
+});
+
+test('the scoop takes what is nearest, up to what it holds, and nothing else', () => {
+  const { world, hands, run, sound } = setup();
+  const [x, z] = SPILLS.at[0];
+  world.player.x = x;
+  world.player.z = z + 1.7;
+  run(30);
+  hands.scoopful = 20;
+  assert.equal(hands.scoop(x, z + 0.8), 20);
+  run(40);
+  assert.ok(hands.cup.length === 20 && hands.cup.every((i) => isRound(varieties[i])) && !hands.basket.length);
+  assert.ok(new Set(hands.cup.map((i) => varieties[i])).size > 4, 'it was choosy');
+  assert.equal(hands.scoop(x, z + 0.8), 20);
+  run(40);
+  assert.equal(hands.scoop(x, z + 0.8), 0, 'it overfilled the cup');
+  // The magnet leaves them alone.
+  Object.assign(hands, { capacity: 40, pull: 20 });
+  hands.magnet(x, z + 0.8);
+  run(60);
+  assert.ok(hands.basket.every((i) => !isRound(varieties[i])));
+  hands.spill(x, z + 0.8);
+  run(90);
+  assert.equal(hands.cup.length, 0);
+  sound();
+  world.free();
+});
+
+for (const finesse of [1, 2]) {
+  test(`a whole spill can be split by ${finesse > 1 ? 'colour and candy' : 'colour'} and stays split`, () => {
+    SPILLS.at.forEach(([x, z], n) => {
+      const { world, hands, run, at, sound } = setup();
+      hands.finesse = finesse;
+      world.player.x = x;
+      world.player.z = z + 1.8;
+      run(30);
+      assert.equal(hands.split(x, z), SPILLS.size);
+      run(100);
+      sound();
+      const mine = Array.from({ length: SPILLS.size }, (_, i) => PACKED + n * SPILLS.size + i);
+      const sort = (i: number) => (finesse > 1 ? varieties[i] : sphereColour(varieties[i]));
+      const sorts = [...new Set(mine.map(sort))];
+      const middle = sorts.map((s) => [0, 2].map((k) => mine.filter((i) => sort(i) === s).map((i) => at(i)[k]).sort((a, b) => a - b)[20]));
+      const wrong = mine.filter((i) => {
+        const far = middle.map(([mx, mz]) => Math.hypot(at(i)[0] - mx, at(i)[2] - mz));
+        return sorts[far.indexOf(Math.min(...far))] !== sort(i);
+      });
+      assert.equal(sorts.length, 5 * finesse);
+      assert.ok(wrong.length < SPILLS.size * 0.06, `${wrong.length} in the wrong patch of spill ${n}`);
+      world.free();
+    });
+  });
+}
+
+test('jars, the bowl and the cup come back from a save', () => {
+  const [red, yellow] = ROUNDS;
+  const from = (jars: Record<number, [number, number]>, bowl: boolean) => {
+    const where = new Uint8Array(varieties.length);
+    const p = newGame();
+    for (const [jar, [v, many]] of Object.entries(jars)) {
+      p.jars[+jar] = v;
+      p.jarred[+jar] = many;
+      for (const i of some(v, many)) where[i] = SHELVED;
+    }
+    const cup = some(ROUNDS[5], 4);
+    for (const i of cup) where[i] = HELD;
+    const made = setup({ where, jars: p.jars, jarred: p.jarred, bowl });
+    assert.deepEqual(made.hands.cup, cup);
+    return made;
+  };
+  const open = from({ 0: [red, 50], 6: [yellow, 2] }, true);
+  some(red, 50).forEach((i, n) => assert.ok(Math.abs(open.at(i)[1] - inJar(0, n)[1]) < 1e-5));
+  open.run(5);
+  for (const i of some(yellow, 5).slice(2)) open.hands.grab(i);
+  open.run(40);
+  assert.equal(open.hands.pour(6, yellow), 3);
+  open.run(120);
+  assert.deepEqual(open.hands.poured.map((p) => p.count), [3, 4, 5]);
+  open.sound();
+  open.world.free();
+  const shut = from({ 0: [red, 6] }, false);
+  some(red, 6).forEach((i, n) => assert.ok(Math.abs(shut.at(i)[0] - inJar(0, n, true)[0]) < 1e-5));
+  shut.world.free();
 });
 
 test('things tipped out against a wall land on the near side of it', () => {

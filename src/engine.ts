@@ -1,16 +1,17 @@
 // Ties the worker, the picture and the thumbs together, and runs the benchmark and the soak.
 // React reads `state` and calls the public methods. Nothing per-frame goes through React.
 import {
-  BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, REGISTER, SHELF, SHELVES, REPAIRS, SOAK, TAG, TILT, VIEW, WALK,
+  BUDGET, COUNTS, HANDS, JARS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, REGISTER, SHELF, SHELVES, REPAIRS, SOAK, TAG, TILT, VIEW, WALK,
   roomFor, type Job, type Layout, type Power, type Repair, type Upgrade,
 } from './config.ts';
 import {
-  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuy, canBuyHat, canFix, fix, fromCode, homes, insured, keep, kept, newGame, pay, placed, rates,
+  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuy, canBuyHat, canFix, fix, fromCode, homes, insured, jarFor, jarRoom, keep, kept, newGame, pay, payJar, placed, rates,
   repairsLeft, toCode, tuningOf,
   valueOf, type Progress, type Saved, type Tally,
 } from './game.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
-import { STORE_COUNT, kindOf, slotful, varietiesFor, varietyName } from './sim/items.ts';
+import { STORE_COUNT, isRound, kindOf, slotful, varietiesFor, varietyName } from './sim/items.ts';
+import { jarUnder } from './sim/jars.ts';
 import { SLOTS, kindAt, slotAt, slotsOf, toLocal, toWorld, widthOf } from './sim/shelf.ts';
 import { furnitureAt, sees } from './sim/sight.ts';
 import type { FromWorker, Load, StepMessage, ToWorker, Tuning } from './sim/protocol.ts';
@@ -66,6 +67,8 @@ export interface EngineState {
   game: Progress;
   /** The basket, one place each, so a piece stays under the thumb that is reaching for it. */
   cells: (number | null)[];
+  /** The jawbreakers in the cup, oldest first. */
+  cup: number[];
   /** The held piece that the next tap on a slot will place. Out on the floor, the one to drop or be shown the way for. */
   chosen: number | null;
   /** Held pieces that are out of the basket for the moment: on a finger, or in the air. */
@@ -160,6 +163,11 @@ export class Engine {
   private walked = 0;
   private pushing = 0;
   private wonTimer = 0;
+  /** Jawbreakers on their way to a jar, so that the noise and the saving can wait for the last of them. */
+  private pouring = 0;
+  private pouredAt = 0;
+  /** What a jawbreaker is for has been explained. */
+  private toldJars = false;
   /** Pieces the worker has been asked to put on the shelf, still shown where they were let go. */
   private sent = new Set<number>();
   /** How many of those are on their way to each slot. */
@@ -234,15 +242,18 @@ export class Engine {
     this.tilt.reset();
     this.sent.clear();
     this.coming.fill(0);
+    this.pouring = 0;
+    this.toldJars = false;
     clearTimeout(this.leaving);
     this.onLoaded?.(new Stopped('Something else was loaded.'));
     this.playback = null;
     this.last = null;
     this.walkDone = false;
     const { where, claims, counts, poses, loose } = saved ?? {};
+    const { jars, jarred, bowl } = game;
     this.send({
       type: 'load', run: ++this.run, ...load, tuning: this.tuning,
-      ...(where && claims && counts && { restore: { where, claims, counts, poses: poses ?? null, loose: !!loose } }),
+      ...(where && claims && counts && { restore: { where, claims, counts, jars, jarred, bowl, poses: poses ?? null, loose: !!loose } }),
     });
     return new Promise((resolve, reject) => {
       this.onLoaded = (error) => {
@@ -283,7 +294,7 @@ export class Engine {
   private get tuning(): Tuning {
     return this.playing
       ? tuningOf(this.state.game)
-      : { speed: PLAYER.speed, capacity: this.room.capacity, reach: this.room.reach, pull: POWERS.magnet.most, call: POWERS.summon.most };
+      : { speed: PLAYER.speed, capacity: this.room.capacity, reach: this.room.reach, pull: POWERS.magnet.most, call: POWERS.summon.most, cup: 0, scoop: 0, split: 1 };
   }
   get capacity() {
     return this.tuning.capacity;
@@ -366,14 +377,19 @@ export class Engine {
         const { tally } = this.state.game;
         if (data.power === 'magnet') this.count({ pulled: tally.pulled + data.count });
         if (data.power === 'summon') this.count({ summoned: tally.summoned + data.count });
+        if (data.power === 'split') this.count({ splits: tally.splits + 1 });
+        if (data.power === 'scoop') sounds.scoop(data.count);
         return;
       }
+      if (data.power === 'scoop') return this.say('No jawbreakers there. Look at some.');
       // It fizzled, so it does not count as used.
       this.set({ ready: { ...this.state.ready, [data.power]: 0 } });
       this.say(FIZZLED[data.power]);
     } else if (data.type === 'placed') this.placed(data.slot, data.count);
+    else if (data.type === 'poured') this.poured(data.jar, data.count, data.item);
     else {
       if (data.basket) this.fill(data.basket);
+      if (data.cup) this.fillCup(data.cup);
       this.playback?.push(data);
       this.last = data;
       this.walkDone = data.walkDone;
@@ -433,6 +449,30 @@ export class Engine {
     });
   }
 
+  /** The same for the cup. */
+  private fillCup(cup: number[]) {
+    const before = this.state.cup;
+    const got = cup.filter((item) => !before.includes(item));
+    // Gone without having landed anywhere. If it is on its way to a jar, poured() will say so.
+    for (const item of before) if (!cup.includes(item) && this.where[item] === HELD) this.where[item] = 0;
+    for (const item of cup) this.where[item] = HELD;
+    this.set({ cup });
+    if (!got.length) return;
+    // The scoop picks up all sorts, so it says nothing about what anybody is after.
+    if (got.length === 1) {
+      this.scent = this.varieties[got[0]];
+      sounds.grab(cup.length);
+    }
+    this.count({ grabbed: this.state.game.tally.grabbed + got.length });
+    if (this.toldJars || this.state.game.bowl) return;
+    this.toldJars = true;
+    this.say(`Jawbreakers go in the bowl on the jar counter. ${JARS.bowl} exactly the same.`, true, 5500);
+  }
+  kindOfItem = (item: number) => this.varieties[item];
+  get cupSize() {
+    return this.tuning.cup;
+  }
+
   /** How far from the eye things can be got at. */
   private get reach() {
     return this.tuning.reach;
@@ -490,6 +530,8 @@ export class Engine {
     if (this.state.docked !== null) return this.tapShelf(x, y);
     const tag = this.playing ? this.tagUnder(x, y) : null;
     if (tag) return this.fix(tag.id);
+    const jar = this.playing ? this.jarSeen(x, y) : -1;
+    if (jar >= 0) return this.pour(jar);
     // Tapping a shelf with something in the basket walks up to it, if it is only a step away.
     if (this.playing && this.held) {
       const shelf = this.shelfUnder(x, y);
@@ -503,8 +545,8 @@ export class Engine {
       if (this.itemAt(x, y, 40) >= 0) this.say('Too far. Walk closer.');
       return;
     }
-    if (this.held >= this.capacity) {
-      return this.say(FULL(this.playing));
+    if (this.playing && isRound(this.varieties[item]) ? this.state.cup.length >= this.cupSize : this.held >= this.capacity) {
+      return this.say(this.playing && isRound(this.varieties[item]) ? CUP_FULL : FULL(this.playing));
     }
     this.busyUntil = performance.now() + 1500;
     this.send({ type: 'grab', item });
@@ -550,6 +592,87 @@ export class Engine {
     sounds.put();
   };
 
+  // Jawbreakers
+
+  /** Fills the cup from wherever the player is looking. */
+  scoop = () => {
+    if (!this.playing || !this.playback || this.busy || this.state.docked !== null || !this.tuning.scoop) return;
+    if (this.state.cup.length >= this.cupSize) return this.say(CUP_FULL);
+    const [x, , z] = this.aim();
+    this.busyUntil = performance.now() + 1500;
+    this.send({ type: 'scoop', x, z });
+  };
+  /** Tips the cup out on the floor. */
+  spill = () => {
+    if (!this.state.cup.length || this.busy || this.state.docked !== null) return;
+    const [x, , z] = this.aim();
+    this.busyUntil = performance.now() + 2500;
+    this.send({ type: 'spill', x, z });
+    sounds.put();
+  };
+
+  /** The jar that a tap landed on, if the player is near enough to pour and nothing is in the way, or -1. The bowl is 10. */
+  private jarSeen(x: number, y: number): number {
+    const { from, dir } = this.look(x, y);
+    const { jar, far } = jarUnder(from, dir);
+    return far < JARS.reach && far < furnitureAt(this.room.fixtures, from, dir) + 0.25 ? jar : -1;
+  }
+  /** Tips the cup into a jar, or into the bowl while there is only the bowl. */
+  private pour(at: number) {
+    const { game, cup } = this.state;
+    const jar = game.bowl ? at : 0;
+    if (jar === JARS.count) return this.say('The bowl has done its bit. Use the jars.', true);
+    const own = game.jars[jar];
+    if (!cup.length) {
+      if (own >= 0 && this.seek(own)) return;
+      return this.say(game.bowl ? 'The cup is empty.' : `The bowl wants ${JARS.bowl} jawbreakers exactly the same. By hand.`);
+    }
+    if (jarRoom(game, jar) <= 0) return this.say(game.bowl ? 'That jar is full.' : 'Give it a second.');
+    const variety = jarFor(game, jar, cup.map((item) => this.varieties[item]));
+    if (variety === null) return this.say(own >= 0 ? `None of those are ${varietyName(own)}.` : 'All of those have a jar already.');
+    this.send({ type: 'pour', jar, variety });
+    this.busyUntil = performance.now() + 3500;
+    this.pouring = cup.filter((item) => this.varieties[item] === variety).length;
+    if (own < 0) this.set({ game: { ...game, jars: game.jars.map((v, i) => (i === jar ? variety : v)) } });
+    this.stockJars();
+    sounds.put();
+  }
+  /** One has landed in a jar. */
+  private poured(jar: number, count: number, item: number) {
+    const { game } = this.state;
+    this.where[item] = SHELVED;
+    const { progress, money, finished } = payJar(game, jar, this.varieties[item], count);
+    this.update(progress);
+    this.stockJars();
+    this.pouring--;
+    // A lot can land at once. One noise at a time is plenty.
+    const now = performance.now();
+    if (now - this.pouredAt > 34) {
+      sounds.plink(count / (progress.bowl ? JARS.holds : JARS.bowl));
+      if (this.pouredAt < now - 200) buzz(8);
+      this.pouredAt = now;
+    }
+    if (finished === 'bowl') {
+      sounds.slot();
+      buzz([20, 30, 40]);
+      this.say('That is one bowl. The jars are open, and the register has something for you.', true, 6000);
+      this.told = false;
+    } else if (finished === 'jar') {
+      sounds.shelf();
+      buzz([20, 30, 40]);
+      this.say(`${varietyName(this.varieties[item])} done. $${money}.`, true);
+    }
+    if (allDone(progress)) return this.ending();
+    if (this.pouring <= 0 || finished !== 'one') this.save();
+  }
+  /** Brings the jars in line with the game. */
+  private stockJars() {
+    const { bowl, jars, jarred } = this.state.game;
+    const { jars: shown } = this.view;
+    for (let jar = 0; jar < JARS.count; jar++) shown?.label(jar, bowl ? jars[jar] : -1, bowl ? jarred[jar] : 0, bowl);
+    shown?.label(JARS.count, jars[0], jarred[0], bowl);
+  }
+
   setTarget(target: number) {
     this.set({ target });
   }
@@ -568,12 +691,14 @@ export class Engine {
     if (job || !this.playback || now < ready[power] || this.busy || this.state.docked !== null) return;
     if (power === 'magnet' && !this.tuning.pull) return;
     // Not everything has been bought yet.
-    if (this.playing && (power === 'split' || !valueOf(game, power))) return;
+    if (this.playing && !valueOf(game, power)) return;
     this.busyUntil = now + 2500;
     if (target === null && (power === 'reveal' || power === 'summon')) {
       return this.say(this.playing ? 'Pick one up first, or tap a label.' : 'Pick a target first, or grab one of what you want.');
     }
-    if ((power === 'summon' || power === 'magnet') && this.held >= this.capacity) return this.say(FULL(this.playing));
+    const round = this.playing && power === 'summon' && isRound(target!);
+    if (round && this.state.cup.length >= this.cupSize) return this.say(CUP_FULL);
+    if ((power === 'summon' || power === 'magnet') && !round && this.held >= this.capacity) return this.say(FULL(this.playing));
     const [x, , z] = this.aim();
     if (power === 'reveal') {
       this.view.reveal(target!, now + (this.playing ? valueOf(game, 'reveal') : POWERS.reveal.seconds) * 1000);
@@ -605,6 +730,7 @@ export class Engine {
   private furnish() {
     const { game } = this.state;
     game.claims.forEach((variety, slot) => this.view.racks!.label(slot, variety, game.counts[slot]));
+    this.stockJars();
     this.view.wear(game.hat, allDone(game));
     this.update(game);
     this.tuneIn();
@@ -876,7 +1002,11 @@ export class Engine {
   private lookFor(slot: number): boolean {
     const { game } = this.state;
     const variety = slot < 0 ? -1 : game.claims[slot];
-    if (variety < 0 || !(['radar', 'reveal', 'summon'] as const).some((u) => valueOf(game, u))) return false;
+    return variety >= 0 && this.seek(variety);
+  }
+  private seek(variety: number): boolean {
+    const { game } = this.state;
+    if (!(['radar', 'reveal', 'summon'] as const).some((u) => valueOf(game, u))) return false;
     this.scent = variety;
     this.say(`Looking for ${varietyName(variety)}.`, true);
     this.guide();
@@ -1006,15 +1136,19 @@ export class Engine {
     if (finished === 'slot') sounds.slot();
     if (big) this.say(`${finished === 'shelf' ? 'Whole rack' : varietyName(variety)} done. $${money}.`, true);
     clearTimeout(this.leaving);
-    if (allDone(progress)) {
-      sounds.finished();
-      this.leaving = window.setTimeout(() => this.watch(true, () => this.open({ finished: true })), 1800);
-      return;
-    }
+    if (allDone(progress)) return this.ending();
     if (finished === 'shelf') sounds.shelf();
     // Nothing left to place here, so back to the mess. After a beat, to enjoy the last one.
     const spent = () => this.state.docked !== null && !this.shownAt(this.state.docked).length;
     if (spent()) this.leaving = window.setTimeout(() => spent() && this.undock(), finished === 'piece' ? 420 : 900);
+  }
+
+  /** The last piece of all is away, wherever it went. */
+  private ending() {
+    sounds.finished();
+    this.save();
+    clearTimeout(this.leaving);
+    this.leaving = window.setTimeout(() => this.watch(true, () => this.open({ finished: true })), 1800);
   }
 
   private key = (code: string) => {
@@ -1032,6 +1166,8 @@ export class Engine {
       else if (code === 'KeyF') this.power('magnet');
       else if (code === 'KeyR') this.power('reveal');
       else if (code === 'KeyC') this.power('summon');
+      else if (code === 'KeyV') this.scoop();
+      else if (code === 'KeyX') this.power('split');
       return;
     }
     const power = (['reveal', 'magnet', 'summon', 'split'] as const)[Number(code.replace('Digit', '')) - 1];
@@ -1306,10 +1442,11 @@ export class Engine {
 const STORE_LOAD: Load = { count: STORE_COUNT, layout: 'store', dormant: isPhone };
 const emptyHands = (layout: Layout, game: Progress) => ({
   cells: new Array<number | null>(layout === 'store' ? valueOf(game, 'capacity') : roomFor(layout).capacity).fill(null),
-  chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false, atTag: null, watching: false,
+  cup: [] as number[], chosen: null, out: [], docked: null, intro: false, goals: false, finished: false, won: [], atRegister: false, shopping: false, atTag: null, watching: false,
 });
 
 const FULL = (playing: boolean) => `The basket is full. ${playing ? 'Take it to a shelf.' : 'Put something down.'}`;
+const CUP_FULL = 'The cup is full. Take it to the jar counter.';
 /** A tap on the wrist from phones that can. iPhones cannot. */
 function buzz(pattern: number | number[]) {
   try {
@@ -1323,7 +1460,7 @@ const FIZZLED: Record<Power, string> = {
   reveal: 'Nothing to reveal.',
   magnet: 'Nothing near enough to grab.',
   summon: 'None of those in the open nearby.',
-  split: 'No spheres there. Look at some.',
+  split: 'No jawbreakers there. Look at some.',
 };
 
 /** What the target button says. */

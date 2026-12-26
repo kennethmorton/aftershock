@@ -115,5 +115,16 @@ export const sounds = {
   },
   hat: () => [12, 14, 17, 19].forEach((n, i) => tone(note(n), note(n), 0.8, 0.1, 'sine', i * 0.11)),
   summon: () => tone(1100, 180, 0.45, 0.13),
+  /** A rattle, longer the more there are. */
+  scoop: (many: number) => {
+    for (let n = 0; n < Math.min(9, 2 + many / 4); n++) knock(2400 + Math.random() * 1600, 0.4, n * 0.028);
+    tone(300, 620, 0.12, 0.1);
+  },
+  /** One landing on glass. They come quickly, so it is short, and climbs as the jar fills. */
+  plink: (full: number) => {
+    const pitch = 1150 * 2 ** (full * 1.1) * (1 + Math.random() * 0.03);
+    tone(pitch, pitch * 0.97, 0.09, 0.07, 'sine');
+    knock(3300, 0.16);
+  },
   split: () => [0, 1, 2, 3, 4].forEach((n) => tone(380 + n * 110, 360 + n * 110, 0.14, 0.12, 'triangle', n * 0.08)),
 };

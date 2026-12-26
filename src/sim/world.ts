@@ -1,6 +1,6 @@
 // The physics. No DOM and no worker in here, so scripts and tests run the same code the phone does.
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import { DORMANT, PHYSICS, PLAYER, ROOM, WALK, type Room } from '../config.ts';
+import { DORMANT, PHYSICS, PLAYER, ROOM, STORE, WALK, type Room } from '../config.ts';
 import { VARIETIES, type Shape } from './items.ts';
 import { insideAny } from './sight.ts';
 import { STRIDE } from './stock.ts';
@@ -16,6 +16,9 @@ const AWAY = 3; // no body: held, flying, or being moved by a script. See hands.
 
 /** Items in neighbouring cells of this size (m) count as touching. As long as the longest item. */
 const TOUCHING = 0.14;
+/** The same for two jawbreakers in the store, and for one and anything else. They lie close together without touching, so near is not enough. */
+const FLAT_TOUCHING = 0.044;
+const FLAT_TO_BOX = 0.115;
 /** Width of the pinned ring round a spot, in metres. */
 const SPOT_MARGIN = 0.8;
 const SETTLE_DISTANCE_SQ = PHYSICS.settle.distance ** 2;
@@ -63,6 +66,9 @@ export class StoreWorld {
   private playerBody: RAPIER.RigidBody;
   private varieties: Uint8Array;
   private isBox: Uint8Array;
+  /** Lies on the floor in one layer, so there is no edge to slump and nothing to pin. */
+  private flat: Uint8Array;
+  private anyFlat: boolean;
   private bodies: (RAPIER.RigidBody | null)[];
   private state: Uint8Array;
   private itemOf = new Map<number, number>();
@@ -100,6 +106,8 @@ export class StoreWorld {
     this.count = count;
     this.varieties = varieties;
     this.isBox = varieties.map((v) => (VARIETIES[v].kind.shape.kind === 'box' ? 1 : 0));
+    this.flat = varieties.map((v) => (room === STORE && VARIETIES[v].kind.shape.kind === 'sphere' ? 1 : 0));
+    this.anyFlat = this.flat.includes(1);
     this.transforms = start.slice(0, count * STRIDE);
     this.moved = new Uint16Array(count);
     this.awakeList = new Uint16Array(count);
@@ -194,8 +202,8 @@ export class StoreWorld {
     const x = this.transforms[o];
     const z = this.transforms[o + 2];
     const d = Math.hypot(x - this.player.x, z - this.player.z);
-    if (d < DORMANT.live + (now === LIVE ? DORMANT.hysteresis : 0)) return LIVE;
-    let pinned = d < DORMANT.pinned + (now !== OUT ? DORMANT.hysteresis : 0);
+    if (d < (this.flat[i] ? DORMANT.flat : DORMANT.live) + (now === LIVE ? DORMANT.hysteresis : 0)) return LIVE;
+    let pinned = !this.flat[i] && d < DORMANT.pinned + (now !== OUT ? DORMANT.hysteresis : 0);
     for (const spot of this.spots) {
       const gap = Math.hypot(x - spot.x, z - spot.z) - spot.r;
       if (gap < 0) return LIVE;
@@ -259,9 +267,10 @@ export class StoreWorld {
     this.touched[this.touchedCount++] = i;
   }
 
-  /** Hands an item back to physics where it is, awake. */
-  giveBack(i: number) {
-    this.enter(i, LIVE, false);
+  /** Hands an item back to physics where it is. Awake, unless it has been put down exactly where it would come to rest. */
+  giveBack(i: number, asleep = false) {
+    this.enter(i, LIVE, asleep);
+    if (asleep) this.disturbed = 2;
   }
 
   /**
@@ -455,6 +464,7 @@ export class StoreWorld {
       if (cell) cell.push(list[k]);
       else cells.set(c, [list[k]]);
     }
+    if (this.anyFlat) return this.closeGroups(cells, list, count, visit);
     for (const start of cells.keys()) {
       const open = [start];
       const group: number[] = [];
@@ -467,6 +477,31 @@ export class StoreWorld {
         for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) open.push(c + dx * 4096 + dz);
       }
       if (group.length) visit(group);
+    }
+  }
+
+  /** The same, where there are jawbreakers about. A whole spill of them would be one group by the cells alone. */
+  private closeGroups(cells: Map<number, number[]>, list: Uint16Array, count: number, visit: (group: number[]) => void) {
+    const { transforms: t, flat } = this;
+    const seen = new Set<number>();
+    for (let k = 0; k < count; k++) {
+      if (seen.has(list[k])) continue;
+      seen.add(list[k]);
+      const group = [list[k]];
+      for (const i of group) {
+        const o = i * STRIDE;
+        const c = Math.floor(t[o] / TOUCHING) * 4096 + Math.floor(t[o + 2] / TOUCHING);
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+          for (const j of cells.get(c + dx * 4096 + dz) ?? []) {
+            if (seen.has(j)) continue;
+            const near = flat[i] && flat[j] ? FLAT_TOUCHING : flat[i] || flat[j] ? FLAT_TO_BOX : Infinity;
+            if (near < Infinity && Math.hypot(t[o] - t[j * STRIDE], t[o + 1] - t[j * STRIDE + 1], t[o + 2] - t[j * STRIDE + 2]) > near) continue;
+            seen.add(j);
+            group.push(j);
+          }
+        }
+      }
+      visit(group);
     }
   }
 

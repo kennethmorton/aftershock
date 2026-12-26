@@ -1,7 +1,7 @@
 // Everything in the store that is only there to be looked at: posters, murals, things painted on the floor,
 // the bear. Most of it comes in two states, broken and mended. The brands on the posters are real ones from the racks, and never say what sort of candy they are.
 import { BufferGeometry, CapsuleGeometry, CylinderGeometry, Float32BufferAttribute, SphereGeometry, TorusGeometry } from 'three';
-import { REGISTER, SHELF, SHELVES, type Fixture, type Repair, type Room } from '../config.ts';
+import { JARS, REGISTER, SHELF, SHELVES, type Fixture, type Repair, type Room } from '../config.ts';
 import { rng } from '../sim/items.ts';
 import { widthOf } from '../sim/shelf.ts';
 import type { Atlas, Picture } from './atlas.ts';
@@ -899,7 +899,8 @@ export function props({ fixtures, halfX, wallHeight }: Room, fixed: Fixed): Buff
     if (f.look === 'gumballs') all.push(...gumballs(f, i, random, fixed.has('gumballs')));
     if (f.look === 'barrel') all.push(...barrel(f, random));
     if (f.look === 'lollipop') all.push(...lollipop(f, i));
-    if (f.look === 'counter') all.push(...jars(f, random, f === stand ? 1 : -1));
+    // One of the counters has the jawbreakers' jars on it. See jars.ts.
+    if (f.look === 'counter' && f.x !== JARS.x) all.push(...jars(f, random, f === stand ? 1 : -1));
   });
   if (stand) all.push(...radio(stand, fixed.has('radio')));
   if (!fixed.has('ceiling')) {

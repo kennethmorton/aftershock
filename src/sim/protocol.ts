@@ -15,7 +15,11 @@ export interface Restore {
   claims: number[];
   /** Pieces in each slot. */
   counts: number[];
-  /** Where things were lying, or null for where the earthquake left them. */
+  /** The variety in each jar, or -1, how many are in it, and whether the bowl has been filled. Until it has, the first jar is the bowl. */
+  jars: number[];
+  jarred: number[];
+  bowl: boolean;
+  /** Where things were lying, or null for where the earthquake left them. Shorter if it is from before there were jawbreakers. */
   poses: Float32Array | null;
   /** Something was moving, or has gone from under something else, so it all has to settle first. */
   loose: boolean;
@@ -30,6 +34,12 @@ export interface Tuning {
   pull: number;
   /** Pieces that come when called. */
   call: number;
+  /** Jawbreakers the cup holds. With none, they go in the basket like everything else. */
+  cup: number;
+  /** Jawbreakers the scoop takes at once. */
+  scoop: number;
+  /** What Split sorts by: 1 is colour, 2 is candy too. */
+  split: number;
 }
 
 export type ToWorker =
@@ -46,6 +56,12 @@ export type ToWorker =
   | { type: 'tip'; x: number; z: number; only?: number[] }
   /** Puts a held item in a slot, setting off from a place. */
   | { type: 'shelve'; item: number; slot: number; from: [number, number, number] }
+  /** Fills the cup from around a place. */
+  | { type: 'scoop'; x: number; z: number }
+  /** Tips the cup into a jar. What is not `variety`, or does not fit, ends up on the floor. */
+  | { type: 'pour'; jar: number; variety: number }
+  /** Tips the cup out on to the floor. */
+  | { type: 'spill'; x: number; z: number }
   /** Reveal is only drawing, so it never comes here. `target` is a variety. */
   | { type: 'power'; power: Exclude<Power, 'reveal'>; target: number | null; x: number; z: number }
   | { type: 'pause'; on: boolean }
@@ -71,6 +87,8 @@ export interface StepMessage {
   walkDone: boolean;
   /** What is in the basket, oldest first. Only sent when it has changed. */
   basket?: number[];
+  /** And in the cup, the same way. */
+  cup?: number[];
 }
 
 export type FromWorker =
@@ -78,6 +96,8 @@ export type FromWorker =
   | { type: 'loaded'; run: number; transforms: Float32Array }
   /** A piece has landed in its slot. `count` is how many that slot now holds. */
   | { type: 'placed'; run: number; slot: number; count: number }
+  /** A jawbreaker has landed in a jar, or in the bowl. */
+  | { type: 'poured'; run: number; jar: number; count: number; item: number }
   /** How many items a power moved. None means it fizzled. */
-  | { type: 'cast'; run: number; power: Power; count: number }
+  | { type: 'cast'; run: number; power: Power | 'scoop'; count: number }
   | { type: 'failed'; run: number; message: string };

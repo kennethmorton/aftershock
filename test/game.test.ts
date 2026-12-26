@@ -1,15 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GOALS, HAT, MONEY, ORDER, REPAIRS, SECRET, SHELVES, STACK, UPGRADES } from '../src/config.ts';
+import { GOALS, HAT, JARS, LOCKED, MONEY, ORDER, REPAIRS, SECRET, SHELVES, STACK, UPGRADES } from '../src/config.ts';
 import {
-  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuyHat, fix, fromCode, homes, insured, newGame, pay, priceOf, rates, read, repairsLeft, shelfDone, statOf, toCode, valueOf, write, type Progress,
+  HELD, SHELVED, TRACKS, allDone, award, best, buy, buyHat, canBuy, canBuyHat, inJars, jarFor, jarRoom, payJar, fix, fromCode, homes, insured, newGame, pay, priceOf, rates, read, repairsLeft, shelfDone, statOf, toCode, valueOf, write, type Progress,
 } from '../src/game.ts';
-import { STORE_COUNT, VARIETIES, kindOf, rng, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
+import { PACKED, ROUND, ROUNDS, STORE_COUNT, VARIETIES, isRound, kindOf, rng, slotful, stockOf, varietiesFor } from '../src/sim/items.ts';
 import { fits } from '../src/sim/hands.ts';
 import { SLOTS, kindAt, slotsOf } from '../src/sim/shelf.ts';
 import { STRIDE } from '../src/sim/stock.ts';
 
 const varieties = varietiesFor(STORE_COUNT, 'store');
+/** What goes on the racks. */
+const packed = varieties.slice(0, PACKED);
+
+/** Puts some of a sort of jawbreaker in a jar, one after another. */
+function jarUp(p: Progress, jar: number, v: number, many: number) {
+  const ends: string[] = [];
+  for (let n = 0; n < many; n++) {
+    const paid = payJar(p, jar, v, p.jarred[jar] + 1);
+    p = paid.progress;
+    ends.push(paid.finished);
+  }
+  return { p, ends };
+}
+const jarsDone = (p: Progress) => ROUNDS.reduce((q, v, jar) => jarUp(q, jar, v, JARS.holds).p, p);
 
 /** Fills a shelf with whatever it will take. */
 function fill(p: Progress, shelf: number) {
@@ -63,7 +77,7 @@ test('the first right piece takes a slot, and a variety gets its share of them a
 test('there is no way to run out of places, however the slots are given out', () => {
   let p = newGame();
   const next = rng(12);
-  const left = [...varieties];
+  const left = [...packed];
   while (left.length) {
     const [v] = left.splice(Math.floor(next() * left.length), 1);
     const open = homes(p, v);
@@ -75,7 +89,8 @@ test('there is no way to run out of places, however the slots are given out', ()
     counts[slot]++;
     p = { ...p, claims, counts };
   }
-  assert.ok(allDone(p));
+  assert.ok(!allDone(p), 'the jars are still empty');
+  assert.ok(allDone(jarsDone(p)));
 });
 
 test('shelves pay for every piece, claim, slot and themselves, and the last one finishes the store', () => {
@@ -91,7 +106,40 @@ test('shelves pay for every piece, claim, slot and themselves, and the last one 
     assert.equal(ends.filter((e) => e === 'shelf').length, 1);
     assert.ok(shelfDone(p, shelf));
   });
-  assert.ok(allDone(p));
+  assert.ok(allDone(jarsDone(p)));
+});
+
+test('nothing goes in the jars until the bowl is full, and then it goes in the first one', () => {
+  let p: Progress = { ...newGame(), money: 1e4 };
+  const [red, yellow] = ROUNDS;
+  assert.equal(jarFor(p, 3, [red]), null, 'the lids are on');
+  // Whatever there is most of. The rest bounces.
+  assert.equal(jarFor(p, 0, [yellow, red, red, yellow, red]), red);
+  for (const u of LOCKED) assert.ok(!canBuy(p, u) && buy(p, u) === p, u);
+  const { p: after, ends } = jarUp(p, 0, red, JARS.bowl);
+  p = after;
+  assert.equal(ends.at(-1), 'bowl');
+  assert.equal(ends.filter((e) => e !== 'one').length, 1);
+  assert.ok(p.bowl && p.jars[0] === red && p.jarred[0] === JARS.bowl);
+  for (const u of LOCKED) assert.ok(canBuy(p, u), u);
+  // One jar each, and one sort each.
+  assert.equal(jarFor(p, 3, [red, red]), null, 'red has a jar');
+  assert.equal(jarFor(p, 3, [red, red, yellow]), yellow);
+  assert.equal(jarFor(p, 0, [yellow]), null);
+  assert.equal(jarFor(p, 0, [yellow, red]), red);
+  assert.equal(jarRoom(p, 0), JARS.holds - JARS.bowl);
+  const rest = jarUp(p, 0, red, JARS.holds - JARS.bowl);
+  assert.equal(rest.ends.at(-1), 'jar');
+  assert.equal(jarRoom(rest.p, 0), 0);
+  assert.equal(jarFor(rest.p, 0, [red]), null, 'it is full');
+  assert.equal(rest.p.money - p.money, (JARS.holds - JARS.bowl) / JARS.each * MONEY.piece + MONEY.slot * 5 + MONEY.jar);
+});
+
+test('the jars hold exactly what was spilled', () => {
+  assert.equal(ROUNDS.length, JARS.count);
+  assert.equal(STORE_COUNT - PACKED, ROUND);
+  assert.ok(!packed.some(isRound));
+  for (const v of ROUNDS) assert.equal(varieties.slice(PACKED).filter((x) => x === v).length, JARS.holds);
 });
 
 test('a goal pays once, when it is reached', () => {
@@ -111,11 +159,12 @@ test('every goal can be reached, and is suggested once unless it is a secret', (
   let p = newGame();
   SHELVES.forEach((_, shelf) => (p = fill(p, shelf).p));
   p = { ...p, levels: Object.fromEntries(TRACKS.map((u) => [u, UPGRADES[u].prices.length])) as Progress['levels'], fixed: REPAIRS.map((r) => r.id), hat: true };
+  p = jarsDone(p);
   const most = Math.max(...UPGRADES.capacity.values);
   GOALS.forEach(([text, stat, count, reward], goal) => {
     assert.ok(reward > 0 && text);
     if (stat === 'haul') assert.ok(count <= most, text);
-    else if (!['grabbed', 'walked', 'wrong', 'tipped', 'pulled', 'revealed', 'summoned'].includes(stat)) assert.ok(statOf(p, stat) >= count, `${text}: ${statOf(p, stat)}`);
+    else if (!['grabbed', 'walked', 'wrong', 'tipped', 'pulled', 'revealed', 'summoned', 'splits'].includes(stat)) assert.ok(statOf(p, stat) >= count, `${text}: ${statOf(p, stat)}`);
     assert.equal(ORDER.filter((g) => g === goal).length, 1, text);
     assert.ok(goal < 68 || GOALS[goal][4], `${text} should say what it comes after`);
   });
@@ -127,6 +176,7 @@ test('every goal can be reached, and is suggested once unless it is a secret', (
 test('there is enough money in the store to buy everything', () => {
   let p = newGame();
   SHELVES.forEach((_, shelf) => (p = award(fill(p, shelf).p).progress));
+  p = award(jarsDone(p)).progress;
   const cost = TRACKS.flatMap((u) => UPGRADES[u].prices).reduce((a, b) => a + b, 0);
   assert.ok(p.money > cost, `${p.money} of ${cost}`);
 });
@@ -142,8 +192,15 @@ function playThrough(shop: (p: Progress) => Progress) {
   let hatAt = 1;
   let held = 0;
   order.forEach((v, n) => {
-    const [slot] = best(p, v);
-    p = award(pay(p, slot, v, p.counts[slot] + 1, 1).progress).progress;
+    if (isRound(v)) {
+      // Never mind which one it was. They get put away one jar after another.
+      const nth = inJars(p);
+      const jar = Math.floor(nth / JARS.holds);
+      p = award(payJar(p, jar, ROUNDS[jar], (nth % JARS.holds) + 1).progress).progress;
+    } else {
+      const [slot] = best(p, v);
+      p = award(pay(p, slot, v, p.counts[slot] + 1, 1).progress).progress;
+    }
     if (++held < valueOf(p, 'capacity') && n < left - 1) return;
     held = 0;
     for (let was = null as Progress | null; was !== p;) [was, p] = [p, shop(p)];
@@ -152,7 +209,7 @@ function playThrough(shop: (p: Progress) => Progress) {
   return { p, hatAt };
 }
 const cheapest = (p: Progress): Progress => {
-  const track = TRACKS.filter((u) => priceOf(p, u) !== null).sort((a, b) => priceOf(p, a)! - priceOf(p, b)!)[0];
+  const track = TRACKS.filter((u) => priceOf(p, u) !== null && !(LOCKED.has(u) && !p.bowl)).sort((a, b) => priceOf(p, a)! - priceOf(p, b)!)[0];
   const job = [...repairsLeft(p)].sort((a, b) => a.price - b.price)[0];
   if (!track && !job) return buyHat(p);
   return !job || (track && priceOf(p, track)! <= job.price) ? buy(p, track) : fix(p, job.id);
@@ -219,7 +276,7 @@ test('the first upgrade comes within a few minutes', () => {
 });
 
 test('upgrades cost what they say, get better, and stop at the top', () => {
-  let p: Progress = { ...newGame(), money: UPGRADES.speed.prices[0] - 1 };
+  let p: Progress = { ...newGame(), money: UPGRADES.speed.prices[0] - 1, bowl: true };
   assert.equal(buy(p, 'speed'), p, 'bought on credit');
   p = { ...p, money: 1e5 };
   for (const u of TRACKS) {
@@ -237,7 +294,16 @@ test('upgrades cost what they say, get better, and stop at the top', () => {
 
 // A game some way in: three varieties put away, a few things held.
 const mine = [0, 17, 40];
-const where = varieties.map((v, i) => (mine.includes(v) ? SHELVED : i < 12 ? HELD : 0));
+const jars = newGame().jars;
+const jarred = newGame().jarred;
+[jars[0], jars[4], jars[7]] = [ROUNDS[8], ROUNDS[1], ROUNDS[3]];
+[jarred[0], jarred[4], jarred[7]] = [120, 41, 3];
+const toJar = [...jarred];
+const where = varieties.map((v, i) => {
+  if (!isRound(v)) return mine.includes(v) ? SHELVED : i < 12 ? HELD : 0;
+  const jar = jars.indexOf(v);
+  return jar >= 0 && toJar[jar]-- > 0 ? SHELVED : i > STORE_COUNT - 9 ? HELD : 0;
+});
 const claims = newGame().claims;
 const counts = newGame().counts;
 for (const v of mine) {
@@ -248,13 +314,18 @@ for (const v of mine) {
   }
 }
 const progress: Progress = {
-  money: 1234, levels: { speed: 1, reach: 6, capacity: 7, magnet: 2, radar: 0, reveal: 1, summon: 3, tidy: 2, compass: 1 }, fixed: ['floor', 'gary1', 'door', 'mural', 'gary2', 'gary3'], hat: true, claims,
-  counts,
-  tally: { grabbed: 300, walked: 4321, tipped: 2, pulled: 60, revealed: 7, summoned: 41, haul: 12, streak: 44, run: 3, wrong: 89 },
+  money: 1234, levels: { speed: 1, reach: 6, capacity: 7, magnet: 2, radar: 0, reveal: 1, summon: 3, tidy: 2, compass: 1, scoop: 2, split: 1 }, fixed: ['floor', 'gary1', 'door', 'mural', 'gary2', 'gary3'], hat: true, claims,
+  counts, jars, jarred, bowl: true,
+  tally: { grabbed: 300, walked: 4321, tipped: 2, pulled: 60, revealed: 7, summoned: 41, haul: 12, streak: 44, run: 3, wrong: 89, splits: 5 },
   paid: [0, 1, 2, 8, 67], seconds: 4567,
 };
 
-/** The same game, as a code from the version before. */
+/** The same game before there were jars or repairs, when all there was went on the racks. */
+const before: Progress = {
+  ...progress, fixed: [], hat: false, levels: { ...progress.levels, scoop: 0, split: 0 }, tally: { ...progress.tally, splits: 0 },
+  jars: newGame().jars, jarred: newGame().jarred, bowl: false,
+};
+/** That, as a code from back then. */
 const OLD_CODE = 'AFTERSHOCK3-9xgAAATSAAAR1wAAASwAABDhAAAAAgAAADwAAAAHAAAAKQAAAAwAAAAsAAAAAwAAAFkBBgcCAAEDAgH/////////////////////////////////KCgoKCj/////////////////EREREf//////////////////////////////////////////////////AAAAAP//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AAAAAAAAAAAAAAAAYGZmAAAAAAAAwMwMAAAAAAAAAAAAAAAAAAAAAAAAoKoKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAQAAAAAAAAgAAAAAAAAAAAAIAiAAAAAAgAAAAgAEAAAgAAAAAABAAAAAAAAAAAAAAAAAAAAgAAQAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAQAEYAAAAABAAAAAAAIAAAAAAAAAAAAAAAAACAAgEAgAAAAAQAACAgAAAAAAAEAAAAEAAAQIBAAACAAAAAAAAAQAEAAABAABAAABAAAAAABABAAICAAEAAAAAAAAAQAACACAAQAggAgAAAAAAADrAAAAAAABAAAAAgCAAAAAAAAAAAAAQAIAIAAAAA0IABAAAACEAAAAAAAAAEAAAAgAAAQAAAAAAAAAAAAAAAAAEAAAAAAkAAABAABAAAAGAEAIAAAAIAAAAABAAABAAAAAAAAAAAAAAAIAAAAAABACBAAAAAAAAADAAABAAAAAQBAAAAAAAAAQgAAAAAAAAAAAABgAAACAAAAAEAACAAAAAAAAAAAAAAAAAAAEAAAABAAIAAAAAAAAAgAAEARAAAIAAgIAAAAAgAAIAQAAEAkAgAAAAAgAAAAAAAAAAAAAAAAAAAAAgAAABQA';
 
 test('a save comes back as it was', () => {
@@ -272,7 +343,7 @@ test('a save comes back as it was', () => {
 
 test('a save code comes back, is short, and does not mind being wrapped', () => {
   const code = toCode(progress, where);
-  assert.ok(code.length < 1400, String(code.length));
+  assert.ok(code.length < 1450, String(code.length));
   const back = fromCode(` ${code.slice(0, 40)}\n${code.slice(40)} `)!;
   // A code does not know what order things were fixed in.
   const inOrder = REPAIRS.map((r) => r.id).filter((id) => progress.fixed.includes(id));
@@ -281,12 +352,22 @@ test('a save code comes back, is short, and does not mind being wrapped', () => 
   assert.deepEqual(back.where, where.map((w) => (w === SHELVED ? SHELVED : 0)));
 });
 
-test('saves and codes from before there were repairs keep their shelves, and everything is broken', () => {
-  const s = JSON.parse(write({ progress, where, poses: null, loose: true }));
-  delete s.fixed;
-  delete s.hat;
-  const before: Progress = { ...progress, fixed: [], hat: false };
-  assert.deepEqual(read(JSON.stringify(s))!.progress, before);
+test('saves and codes from before there were repairs or jars keep their shelves, and the rest is still to do', () => {
+  const poses = Float32Array.from({ length: STORE_COUNT * STRIDE }, (_, o) => (o % STRIDE < 3 ? Math.sin(o) * 9.9 : Math.cos(o)));
+  const s = JSON.parse(write({ progress: before, where, poses, loose: false }));
+  for (const key of ['fixed', 'hat', 'jars', 'jarred', 'bowl']) delete s[key];
+  delete s.levels.scoop;
+  delete s.levels.split;
+  delete s.tally.splits;
+  // It only knew about what goes on the racks.
+  s.where = Buffer.from(where.slice(0, PACKED)).toString('base64');
+  s.poses = Buffer.from(Buffer.from(s.poses, 'base64').subarray(0, PACKED * STRIDE * 2)).toString('base64');
+  const back = read(JSON.stringify(s))!;
+  assert.deepEqual(back.progress, before);
+  assert.equal(back.where.length, STORE_COUNT);
+  assert.ok(back.where.slice(PACKED).every((w) => w === 0));
+  assert.equal(back.poses!.length, PACKED * STRIDE);
+  assert.ok(back.loose, 'the jawbreakers land on whatever is there now');
   assert.deepEqual(fromCode(OLD_CODE)!.progress, before);
 });
 
@@ -309,6 +390,24 @@ test('a save that disagrees with itself is put right', () => {
   assert.deepEqual(away, VARIETIES.map((_, v) => (mine.includes(v) ? stockOf(v) : 0)));
   for (const [slot, v] of p.claims.entries()) if (v >= 0) assert.equal(kindAt(slot), kindOf(v));
   assert.equal(p.levels.speed, UPGRADES.speed.prices.length);
+  // Every jawbreaker that is away is in a jar, whatever the save says about whose it was.
+  s.jars = [99, -1, ROUNDS[1], ROUNDS[1]];
+  s.bowl = false;
+  const { progress: q } = read(JSON.stringify(s))!;
+  assert.equal(inJars(q), 164);
+  assert.equal(q.jarred[q.jars.indexOf(ROUNDS[8])], 120);
+  assert.equal(q.jars[2], ROUNDS[1]);
+  assert.ok(q.bowl);
+});
+
+test('a save from half way through the bowl is still half way through the bowl', () => {
+  const p = jarUp(newGame(), 0, ROUNDS[6], 13).p;
+  let left = 13;
+  const w = varieties.map((v) => (v === ROUNDS[6] && left-- > 0 ? SHELVED : 0));
+  assert.deepEqual(read(write({ progress: p, where: w, poses: null, loose: false }))!.progress, p);
+  const back = fromCode(toCode(p, w))!;
+  assert.deepEqual(back.progress, p);
+  assert.deepEqual(back.where, w);
 });
 
 test('a save from before there were so many racks keeps the money and the upgrades', () => {

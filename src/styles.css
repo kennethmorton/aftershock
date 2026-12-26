@@ -104,6 +104,10 @@ progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-col
 .stars { position: relative; display: block; width: 70px; height: 14px; fill: rgb(59 31 43 / 0.22); }
 .stars i { position: absolute; left: 0; top: 0; overflow: hidden; fill: var(--red); }
 .stars svg { display: block; width: 70px; height: 14px; }
+/* The jawbreakers in hand, eight to a row. */
+.hud .cup { display: grid; gap: 3px; width: 152px; min-height: 0; padding: 6px 7px 5px; text-align: left; line-height: 1.05; }
+.cup span { display: flex; flex-wrap: wrap; }
+.hud .cup img { width: 16px; height: 16px; border-radius: 50%; }
 .blink { position: absolute; inset: 0; background: #fffdf4; opacity: 0; animation: blink 0.7s ease-out; }
 @keyframes blink { from { opacity: 0.95; } }
 .won {
@@ -126,7 +130,7 @@ progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-col
 }
 .actions button { min-height: 46px; }
 .actions .power {
-  position: relative; overflow: hidden; width: 84px; height: 60px; padding: 0; border-radius: 14px;
+  position: relative; overflow: hidden; width: 78px; height: 60px; padding: 0; border-radius: 14px;
   background: var(--teal); border-color: var(--paper); color: #fff; opacity: 1;
 }
 .actions .power:disabled { background: #54786f; }
@@ -136,6 +140,8 @@ progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-col
 .wands { display: grid; grid-template-columns: auto auto; gap: 7px; }
 .wands:empty { display: none; }
 .wands .power:last-child:nth-child(odd) { grid-column: 2; }
+/* Long buttons stay above the basket, whether or not there is anything under them. */
+.go + .wands:empty { display: block; height: 47px; }
 
 /* The basket: small and out of the way on a hunt, spread along the bottom at the shelf. */
 .basket {

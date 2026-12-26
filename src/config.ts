@@ -150,12 +150,31 @@ export const STORE: Room = {
     { x: 5.68, z: 0.88, halfX: 0.25, halfZ: 0.25, height: 2.2, look: 'lollipop' },
   ],
 };
+/** The jawbreakers: the counter that their jars stand on, which is the second one in STORE, and where they were spilled. */
+export const JARS = {
+  x: 3, z: 1.6, counter: 0.9, step: 0.285, pitch: 0.265,
+  count: 10,
+  /** Of each jar, inside. */
+  radius: 0.1, height: 0.275,
+  /** What a jar holds, and what the bowl holds. The bowl has to be filled by hand before the register sells anything to help. */
+  holds: 120, bowl: 20,
+  /** From how far off the player can pour. */
+  reach: 3.4,
+  /** This many in a jar pay as much as one piece on a rack. */
+  each: 5,
+  /** What the player can carry before there is a scoop. */
+  cup: 10,
+};
+/** Each spill is this many, over a circle this wide. They lie in one layer, because a pile of round things never stays one. */
+export const SPILLS = { size: 400, radius: 1.2, at: [[-2.7, 0], [4.3, -2.2], [-7.35, 0.8]] as [number, number][] };
 /** How the store's stock lies after the earthquake. What is not in a heap is strewn about. */
 export const WRECK = { heaps: 30, perHeap: 72, spacing: 1.5 };
 
 export const MONEY = {
   /** For every piece in its slot, then on top of that for the first in a slot, a full slot and a full rack. */
   piece: 1, claim: 3, slot: 6, shelf: 25,
+  /** For a full jar, on top of what five full slots pay. */
+  jar: 60,
 };
 
 /**
@@ -200,7 +219,7 @@ export const RATING = { repairsPerStar: 3, piece: 1, slot: 1 };
 /** For Gary, once he has something to wear it on. It does nothing. */
 export const HAT = { price: 2999 };
 
-export type Upgrade = 'speed' | 'reach' | 'capacity' | 'magnet' | 'radar' | 'reveal' | 'summon' | 'tidy' | 'compass';
+export type Upgrade = 'speed' | 'reach' | 'capacity' | 'magnet' | 'radar' | 'reveal' | 'summon' | 'tidy' | 'compass' | 'scoop' | 'split';
 export interface Track {
   name: string;
   what: string;
@@ -247,12 +266,25 @@ export const UPGRADES: Record<Upgrade, Track> = {
     name: 'Homing sense', what: 'Points where a piece goes', unit: ['off', 'for the piece you tap', 'for the whole basket'],
     values: [0, 1, 2], prices: [150, 500],
   },
+  // These two are for the jawbreakers, and locked until somebody has filled the bowl. Save codes keep them apart from the rest.
+  scoop: {
+    name: 'Scoop', what: 'Picks up jawbreakers, whatever they are', unit: 'at a time',
+    values: [0, 10, 20, 40], prices: [70, 220, 480],
+  },
+  split: {
+    name: 'Split', what: 'Sorts a spill of jawbreakers where it lies', unit: ['by hand', 'by colour', 'by colour and candy'],
+    values: [0, 1, 2], prices: [300, 1600],
+  },
 };
+
+/** Not for sale until the bowl is full. */
+export const LOCKED: ReadonlySet<Upgrade> = new Set(['scoop', 'split']);
 
 /** What a goal counts. See `tally` in game.ts. A kind's id counts pieces of that kind on the shelves. */
 export type Stat =
   | 'grabbed' | 'placed' | 'claimed' | 'full' | 'opened' | 'shelves' | 'haul' | 'streak' | 'walked' | 'wrong'
-  | 'revealed' | 'summoned' | 'tipped' | 'pulled' | 'bought' | 'spent' | 'fixed' | 'gary' | 'hat' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate';
+  | 'revealed' | 'summoned' | 'tipped' | 'pulled' | 'bought' | 'spent' | 'fixed' | 'gary' | 'hat' | 'bar' | 'gum' | 'gummies' | 'taffy' | 'fudge' | 'mint' | 'chocolate'
+  | 'round' | 'bowl' | 'jars' | 'splits';
 /**
  * Saves know these by number, so new ones go at the end of the list. Those say which goal they are to be
  * suggested after. See ORDER.
@@ -321,8 +353,8 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number, af
   ['Walk 5 kilometres', 'walked', 5000, 50],
   ['Fill 200 slots', 'full', 200, 150],
   ['Put 2,000 pieces away', 'placed', 2000, 200],
-  ['Buy every upgrade', 'bought', 40, 100],
-  ['Put the whole store back', 'shelves', 54, 500],
+  ['Buy every upgrade', 'bought', 45, 100],
+  ['Fill every rack', 'shelves', 54, 500],
   ['Wrong, ten times', 'wrong', 10, 2],
   ['Wrong, fifty times', 'wrong', 50, 5],
   ['Change your mind and tip the basket out', 'tipped', 1, 2],
@@ -334,6 +366,14 @@ export const GOALS: [text: string, stat: Stat, count: number, reward: number, af
   ['Put Gary back together', 'gary', 3, 200, 'Put 1,000 pieces away'],
   ['Get all five stars', 'fixed', 15, 300, 'Fill 200 slots'],
   ['Buy a bear a hat', 'hat', 1, 1, 'Buy every upgrade'],
+  ['Put a jawbreaker in the bowl', 'round', 1, 5, 'Place 10 packs of gum'],
+  ['Fill the bowl with 20 the same', 'bowl', 1, 60, 'Fill 5 slots'],
+  ['Split a spill', 'splits', 1, 15, 'Fill 5 slots'],
+  ['Put 100 jawbreakers in jars', 'round', 100, 25, 'Put 100 pieces away'],
+  ['Fill a jar', 'jars', 1, 50, 'Start 50 slots'],
+  ['Put 500 jawbreakers in jars', 'round', 500, 75, 'Fill 50 slots'],
+  ['Fill 5 jars', 'jars', 5, 100, 'Put 500 pieces away'],
+  ['Fill all ten jars', 'jars', 10, 250, 'Put 2,000 pieces away'],
 ];
 /** Nobody should be told to aim for these. They stay off the screen until they happen. */
 export const SECRET: ReadonlySet<Stat> = new Set(['wrong', 'tipped']);
@@ -409,7 +449,9 @@ export const PHYSICS = {
  */
 export const DORMANT = {
   live: 2,
-  pinned: 4,
+  pinned: 3.5,
+  /** The same as `live` for jawbreakers, which have no pinned ring, because they lie in one layer. It has to be further than anybody walks between two sweeps. */
+  flat: 1.65,
   /** Extra distance before an item goes back out a ring, so standing on a border does not flicker. */
   hysteresis: 0.6,
   /** Every item's ring is checked once in this many steps. */

@@ -43,7 +43,7 @@ const html = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Aftershock</title>
-<meta name="claude:search" content="Aftershock, a 3D game about tidying a candy store after an earthquake. Hunt 3,262 scattered sweets in first person, carry them in a basket, and sort them onto 54 candy racks, choosing which slots each brand gets. Reach goals, earn money, buy upgrades, a magnet, X-ray candy and a summon at the register, repair the store to make every piece pay more, put a giant gummy bear back together and buy him a golden top hat, and save with a code. Works on phones and computers. The menu also has a physics stress test with up to 8,000 items, four powers, a benchmark and a ten-minute soak.">
+<meta name="claude:search" content="Aftershock, a 3D game about tidying a candy store after an earthquake. Hunt 4,462 scattered sweets in first person, carry them in a basket, and sort them onto 54 candy racks, choosing which slots each brand gets. Fill a bowl of jawbreakers by hand, then scoop, split and pour the other 1,180 into jars. Reach goals, earn money, buy upgrades, a magnet, X-ray candy and a summon at the register, repair the store to make every piece pay more, put a giant gummy bear back together and buy him a golden top hat, and save with a code. Works on phones and computers. The menu also has a physics stress test with up to 8,000 items, four powers, a benchmark and a ten-minute soak.">
 <style>${text(page, '.css')}</style>
 </head>
 <body>
