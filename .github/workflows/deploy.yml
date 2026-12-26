@@ -1,0 +1,45 @@
+name: Deploy
+
+# Tests and builds every push. On main (or by hand from the Actions tab) it also
+# publishes to Cloudflare Workers at aftershock.kennymorton.com.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      # Type-checks, then builds into dist/.
+      - run: npm run build
+
+      # Uploads dist/ as the "aftershock" Worker and attaches the domain (see wrangler.jsonc).
+      # The secret is called CLOUDFLARE_API_KEY in this repo, but it has to hold an API
+      # *token* (Workers Scripts:Edit, plus Workers Routes:Edit and DNS:Edit on the zone).
+      # The old-style global API key does not work here.
+      - if: github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_KEY }}
+          # Optional: only needed if the token can see more than one account.
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy

@@ -1,0 +1,14 @@
+{
+  // A static-assets Worker: the built game in dist/, served at aftershock.kennymorton.com.
+  // `npm run deploy` does it by hand; .github/workflows/deploy.yml does it on push to main.
+  "name": "aftershock",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    // Anything that is not a file gets the game.
+    "not_found_handling": "single-page-application"
+  },
+  // Cloudflare creates the DNS record and certificate for a custom domain itself.
+  // The zone kennymorton.com has to be on the same Cloudflare account as the token.
+  "routes": [{ "pattern": "aftershock.kennymorton.com", "custom_domain": true }]
+}

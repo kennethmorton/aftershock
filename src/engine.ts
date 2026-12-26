@@ -1,0 +1,377 @@
+// Ties the worker, the picture and the thumbs together, and runs the benchmark and the soak.
+// React reads `state` and calls the public methods. Nothing per-frame goes through React.
+import {
+  BUDGET, COUNTS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, SOAK, VIEW, WALK, type Layout,
+} from './config.ts';
+import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
+import { varietiesFor } from './sim/items.ts';
+import type { FromWorker, Load, StepMessage, ToWorker } from './sim/protocol.ts';
+import { Controls } from './view/controls.ts';
+import { Recording, mean, percentile, rates } from './view/meter.ts';
+import { Playback } from './view/playback.ts';
+import { StoreView } from './view/scene.ts';
+
+export interface Readout {
+  fps: number;
+  low: number;
+  step: number;
+  bodies: number;
+  awake: number;
+  draws: number;
+  /** Physics steps done against steps wanted. Below 1 the game is running slow. */
+  speed: number;
+  resolution: number;
+}
+
+export interface EngineState {
+  load: Load;
+  loading: boolean;
+  readout: Readout;
+  /** What the harness is doing, or null when a person is playing. */
+  job: { kind: 'benchmark' | 'soak'; label: string; progress: number } | null;
+  rows: Row[];
+  soak: SoakRow[];
+  soakLoad: Load | null;
+  notice: string | null;
+}
+
+export const isPhone = window.matchMedia('(pointer: coarse)').matches;
+export const budget = isPhone ? BUDGET.phone : BUDGET.computer;
+
+class Stopped extends Error {}
+
+export class Engine {
+  state: EngineState;
+  readonly controls: Controls;
+  private view: StoreView;
+  private worker: Worker;
+  private canvas: HTMLCanvasElement;
+  private listeners = new Set<() => void>();
+  private playback: Playback | null = null;
+  private run = 0;
+  private lastFrame = 0;
+  private lastWish = { x: 0, z: 0 };
+  private resolution: number = VIEW.maxPixelRatio;
+  /** Most recent frames and steps, for the live readout. */
+  private recentFrames: { at: number; ms: number }[] = [];
+  private recentSteps: { at: number; ms: number }[] = [];
+  private last: StepMessage | null = null;
+  private recording: Recording | null = null;
+  private walkDone = false;
+  private slowFor = 0;
+  private onLoaded: ((error?: Error) => void) | null = null;
+  private stopJob: ((reason: string) => void) | null = null;
+  private wakeLock: { release(): Promise<void> } | null = null;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.view = new StoreView(canvas);
+    this.controls = new Controls(canvas);
+    this.controls.yaw = PLAYER.start.yaw;
+    this.state = {
+      load: { count: 3000, layout: 'heaps', dormant: isPhone },
+      loading: true,
+      readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
+      job: null, rows: loadRows(), soak: [], soakLoad: null, notice: null,
+    };
+    this.worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+    this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
+    this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
+    window.addEventListener('resize', this.resize);
+    document.addEventListener('visibilitychange', this.visibility);
+    this.pick({});
+    requestAnimationFrame(this.frame);
+    setInterval(this.refresh, 400);
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  private set(change: Partial<EngineState>) {
+    this.state = { ...this.state, ...change };
+    for (const listener of this.listeners) listener();
+  }
+  private send(message: ToWorker, transfer: Transferable[] = []) {
+    this.worker.postMessage(message, transfer);
+  }
+
+  // Loading
+
+  load(change: Partial<Load>): Promise<void> {
+    const load = { ...this.state.load, ...change };
+    this.set({ load, loading: true });
+    this.onLoaded?.(new Stopped('Something else was loaded.'));
+    this.playback = null;
+    this.last = null;
+    this.walkDone = false;
+    this.send({ type: 'load', run: ++this.run, ...load });
+    return new Promise((resolve, reject) => {
+      this.onLoaded = (error) => {
+        this.onLoaded = null;
+        if (error) reject(error);
+        else resolve();
+      };
+    });
+  }
+
+  /** Loads because a person pressed something, so failures go on screen instead of to a caller. */
+  pick(change: Partial<Load>) {
+    this.resetResolution();
+    this.load(change).catch((error: Error) => {
+      if (!(error instanceof Stopped)) this.set({ notice: error.message });
+    });
+  }
+
+  setDormant(on: boolean) {
+    this.set({ load: { ...this.state.load, dormant: on } });
+    this.send({ type: 'dormant', on });
+  }
+
+  dismissNotice() {
+    this.set({ notice: null });
+  }
+
+  private receive(data: FromWorker) {
+    if (data.run !== this.run) return;
+    if (data.type === 'failed') {
+      this.set({ loading: false });
+      this.onLoaded?.(new Error(data.message));
+    } else if (data.type === 'loaded') {
+      this.view.stock(varietiesFor(this.state.load.count), data.transforms);
+      this.playback = new Playback(data.transforms, PLAYER.start, (buffer) => this.send({ type: 'recycle', buffer }, [buffer]));
+      this.recentFrames = [];
+      this.recentSteps = [];
+      this.lastWish = { x: 0, z: 0 };
+      this.set({ loading: false });
+      this.onLoaded?.();
+    } else {
+      this.playback?.push(data);
+      this.last = data;
+      this.walkDone = data.walkDone;
+      this.recentSteps.push({ at: performance.now(), ms: data.ms });
+      if (this.recording) {
+        this.recording.steps.push(data.ms);
+        this.recording.awake.push(data.awake);
+        this.recording.bodies = Math.max(this.recording.bodies, data.bodies);
+      }
+    }
+  }
+
+  // Every frame
+
+  private frame = (now: number) => {
+    requestAnimationFrame(this.frame);
+    const ms = now - this.lastFrame;
+    this.lastFrame = now;
+    if (!this.playback || document.hidden) return;
+
+    const wish = this.controls.wish();
+    if (wish.x !== this.lastWish.x || wish.z !== this.lastWish.z) {
+      this.lastWish = wish;
+      this.send({ type: 'input', ...wish });
+    }
+    const { player } = this.playback;
+    const fromX = player.x;
+    const fromZ = player.z;
+    this.playback.advance(Math.min(ms, 250) / 1000, this.view.place);
+    if (this.state.job) this.faceForward(player.x - fromX, player.z - fromZ, ms / 1000);
+    this.view.draw(player, this.controls.yaw, this.controls.pitch);
+
+    // A frame after a hidden tab or a reload is not a frame time.
+    if (ms > 0 && ms < 2000) {
+      this.recentFrames.push({ at: now, ms });
+      if (this.recording) {
+        this.recording.frames.push(ms);
+        this.recording.elapsed += ms;
+        this.recording.draws = Math.max(this.recording.draws, this.view.drawCalls);
+      }
+    }
+  };
+
+  /** Turns the camera along the walk, looking down at whatever is about to get kicked. */
+  private faceForward(dx: number, dz: number, dt: number) {
+    if (Math.hypot(dx, dz) < 1e-4) return;
+    let turn = Math.atan2(-dx, -dz) - this.controls.yaw;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    const ease = Math.min(1, dt * 5);
+    this.controls.yaw += turn * ease;
+    this.controls.pitch += (-0.42 - this.controls.pitch) * ease;
+  }
+
+  /** A few times a second: the readout, and the automatic resolution. */
+  private refresh = () => {
+    const now = performance.now();
+    this.recentFrames = this.recentFrames.filter((f) => now - f.at < 10_000);
+    this.recentSteps = this.recentSteps.filter((s) => now - s.at < 1000);
+    if (!this.playback || document.hidden || !this.last) return;
+    const lastSecond = this.recentFrames.filter((f) => now - f.at < 1000).map((f) => f.ms);
+    const { fps } = rates(lastSecond);
+    this.set({
+      readout: {
+        fps,
+        low: rates(this.recentFrames.map((f) => f.ms)).low,
+        step: mean(this.recentSteps.map((s) => s.ms)),
+        bodies: this.last.bodies,
+        awake: this.last.awake,
+        draws: this.view.drawCalls,
+        speed: Math.min(1, this.recentSteps.length / PHYSICS.hz),
+        resolution: this.resolution,
+      },
+    });
+    this.slowFor = lastSecond.length > 5 && fps < VIEW.dropBelowFps ? this.slowFor + 1 : 0;
+    if (this.slowFor >= 5 && this.resolution > VIEW.minPixelRatio) {
+      this.slowFor = 0;
+      this.resolution = Math.max(VIEW.minPixelRatio, this.resolution - 0.2);
+      this.resize();
+    }
+  };
+
+  private resetResolution() {
+    this.slowFor = 0;
+    this.resolution = Math.min(window.devicePixelRatio || 1, VIEW.maxPixelRatio);
+    this.resize();
+  }
+  private resize = () => {
+    this.view.resize(this.canvas.clientWidth, this.canvas.clientHeight, this.resolution);
+  };
+
+  private visibility = () => {
+    this.controls.release();
+    this.send({ type: 'pause', on: document.hidden });
+    if (document.hidden) this.stopJob?.('The page was hidden, so the run was cut short. Finished rows are kept.');
+  };
+
+  // The harness
+
+  cancel() {
+    this.stopJob?.('Stopped. Finished rows are kept.');
+  }
+
+  /** Runs a job that can be cut short from outside, with the screen kept on. */
+  private async job(kind: 'benchmark' | 'soak', body: () => Promise<void>) {
+    if (this.state.job) return;
+    let stop!: (reason: string) => void;
+    const stopped = new Promise<never>((_, reject) => (stop = (reason) => reject(new Stopped(reason))));
+    // Handled below, but only once something is waiting on it.
+    stopped.catch(() => {});
+    this.stopped = stopped;
+    this.stopJob = stop;
+    this.controls.locked = true;
+    this.controls.release();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.set({ job: { kind, label: 'Starting', progress: 0 }, notice: null });
+    try {
+      // Without this a phone turns itself off half way through, because nobody is touching it.
+      this.wakeLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
+      await body();
+    } catch (error) {
+      this.set({ notice: error instanceof Error ? error.message : String(error) });
+    } finally {
+      this.recording = null;
+      this.stopJob = null;
+      this.controls.locked = false;
+      void this.wakeLock?.release().catch(() => {});
+      this.wakeLock = null;
+      this.set({ job: null });
+      // Hands the store back with the player standing still in a fresh load.
+      this.pick({});
+    }
+  }
+  private stopped: Promise<never> = new Promise(() => {});
+
+  private wait = (ms: number) => Promise.race([this.stopped, new Promise<void>((done) => setTimeout(done, ms))]);
+
+  /** Walks the fixed path once and records it. `into` can span several laps. */
+  private async lap(load: Load, into: Recording, onTick: (seconds: number) => void, until = Infinity): Promise<boolean> {
+    await Promise.race([this.stopped, this.load(load)]);
+    this.controls.yaw = PLAYER.start.yaw;
+    this.controls.pitch = -0.42;
+    await this.wait(WALK.warmup * 1000);
+    this.send({ type: 'walk' });
+    this.recording = into;
+    const from = performance.now();
+    while (!this.walkDone) {
+      await this.wait(100);
+      const now = performance.now();
+      onTick((now - from) / 1000);
+      if (now - from > WALK.timeout * 1000 || now > until) break;
+    }
+    this.recording = null;
+    return this.walkDone;
+  }
+
+  benchmark() {
+    const { dormant } = this.state.load;
+    return this.job('benchmark', async () => {
+      const runs = LAYOUTS.flatMap((layout: Layout) => COUNTS.map((count) => ({ layout, count, dormant })));
+      const seconds = walkSeconds();
+      for (const [n, load] of runs.entries()) {
+        this.resetResolution();
+        const label = `${load.count.toLocaleString('en-US')} items, ${LAYOUT_NAMES[load.layout].toLowerCase()} (${n + 1} of ${runs.length})`;
+        const show = (t: number) =>
+          this.set({ job: { kind: 'benchmark', label, progress: (n + Math.min(1, t / seconds)) / runs.length } });
+        show(0);
+        const recording = new Recording();
+        const finished = await this.lap(load, recording, show);
+        const row: Row = { ...load, ...summarise(recording), resolution: this.resolution, finished };
+        const same = (r: Row) => r.count === row.count && r.layout === row.layout && r.dormant === row.dormant;
+        const rows = [...this.state.rows.filter((r) => !same(r)), row];
+        this.set({ rows });
+        saveRows(rows);
+      }
+    });
+  }
+
+  clearResults() {
+    clearRows();
+    this.set({ rows: [], soak: [], soakLoad: null });
+  }
+
+  /** Laps of the same walk from the same start, so if the numbers slide it is heat and not a tidier floor. */
+  soakTest(minutes: number = SOAK.minutes) {
+    const load = this.state.load;
+    return this.job('soak', async () => {
+      this.resetResolution();
+      this.set({ soak: [], soakLoad: load });
+      const start = performance.now();
+      for (let minute = 1; minute <= minutes; minute++) {
+        const recording = new Recording();
+        const until = start + minute * 60_000;
+        while (performance.now() < until) {
+          await this.lap(load, recording, () => {
+            const done = performance.now() - start;
+            this.set({ job: { kind: 'soak', label: `Minute ${minute} of ${minutes}`, progress: done / (minutes * 60_000) } });
+          }, until);
+        }
+        this.set({ soak: [...this.state.soak, { minute, ...summarise(recording), resolution: this.resolution }] });
+      }
+    });
+  }
+
+  get gpu() {
+    return this.view.gpu;
+  }
+}
+
+/** How long the walk takes when the physics keeps up. */
+export function walkSeconds(): number {
+  let length = 0;
+  for (let i = 1; i < WALK.points.length; i++) {
+    length += Math.hypot(WALK.points[i][0] - WALK.points[i - 1][0], WALK.points[i][1] - WALK.points[i - 1][1]);
+  }
+  return length / WALK.speed;
+}
+
+export function summarise(r: Recording) {
+  return {
+    ...rates(r.frames),
+    step: mean(r.steps),
+    step95: percentile(r.steps, 0.95),
+    bodies: r.bodies,
+    awake: mean(r.awake),
+    awakeMax: r.awake.reduce((a, b) => Math.max(a, b), 0),
+    draws: r.draws,
+    speed: r.elapsed ? Math.min(1, r.steps.length / ((r.elapsed / 1000) * PHYSICS.hz)) : 0,
+  };
+}
