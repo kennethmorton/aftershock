@@ -1,14 +1,16 @@
 // Ties the worker, the picture and the thumbs together, and runs the benchmark and the soak.
 // React reads `state` and calls the public methods. Nothing per-frame goes through React.
 import {
-  BUDGET, COUNTS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, SOAK, VIEW, WALK, type Layout,
+  BUDGET, COUNTS, HANDS, LAYOUTS, LAYOUT_NAMES, PHYSICS, PLAYER, POWERS, ROOM, SOAK, VIEW, WALK, type Layout, type Power,
 } from './config.ts';
 import { clearRows, loadRows, saveRows, type Row, type SoakRow } from './results.ts';
-import { varietiesFor } from './sim/items.ts';
+import { varietiesFor, varietyName } from './sim/items.ts';
 import type { FromWorker, Load, StepMessage, ToWorker } from './sim/protocol.ts';
 import { spawnWorker } from './sim/spawn.ts';
+import { setMuted, sounds } from './view/audio.ts';
 import { Controls } from './view/controls.ts';
 import { Recording, mean, percentile, rates } from './view/meter.ts';
+import { cast, pick, type Vec } from './view/pick.ts';
 import { Playback } from './view/playback.ts';
 import { StoreView } from './view/scene.ts';
 
@@ -36,7 +38,25 @@ export interface EngineState {
   soak: SoakRow[];
   soakLoad: Load | null;
   notice: string | null;
+  /** Held items by variety, in the order each variety was first picked up. */
+  basket: Stack[];
+  /** The variety in hand. While there is one, taps put it down instead of picking things up. */
+  inHand: number | null;
+  /** The variety the powers look for. */
+  target: number | null;
+  /** When each power can be used again, on the performance.now() clock. */
+  ready: Record<Power, number>;
+  cooldowns: boolean;
+  sound: boolean;
+  /** A few words that go away by themselves. */
+  hint: string | null;
 }
+
+export interface Stack {
+  variety: number;
+  items: number[];
+}
+const NOTHING_USED: Record<Power, number> = { reveal: 0, levitate: 0, summon: 0, split: 0 };
 
 export const isPhone = window.matchMedia('(pointer: coarse)').matches;
 export const budget = isPhone ? BUDGET.phone : BUDGET.computer;
@@ -64,6 +84,8 @@ export class Engine {
   private slowFor = 0;
   private onLoaded: ((error?: Error) => void) | null = null;
   private stopJob: ((reason: string) => void) | null = null;
+  private varieties: Uint8Array = new Uint8Array(0);
+  private hintTimer = 0;
   private wakeLock: { release(): Promise<void> } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -76,7 +98,11 @@ export class Engine {
       loading: true,
       readout: { fps: 0, low: 0, step: 0, bodies: 0, awake: 0, draws: 0, speed: 1, resolution: 1 },
       job: null, mayDoze: false, rows: loadRows(), soak: [], soakLoad: null, notice: null,
+      basket: [], inHand: null, target: null, ready: NOTHING_USED, cooldowns: true, sound: true, hint: null,
     };
+    this.controls.onTap = this.tap;
+    this.controls.onPut = this.putNext;
+    this.controls.onKey = this.key;
     this.worker = spawnWorker();
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.receive(data);
     this.worker.onerror = (e) => this.set({ notice: `The physics worker died: ${e.message || 'it did not say why'}`, loading: false });
@@ -103,7 +129,8 @@ export class Engine {
 
   load(change: Partial<Load>): Promise<void> {
     const load = { ...this.state.load, ...change };
-    this.set({ load, loading: true });
+    this.set({ load, loading: true, basket: [], inHand: null, ready: NOTHING_USED });
+    this.varieties = varietiesFor(load.count);
     this.onLoaded?.(new Stopped('Something else was loaded.'));
     this.playback = null;
     this.last = null;
@@ -141,14 +168,20 @@ export class Engine {
       this.set({ loading: false });
       this.onLoaded?.(new Error(data.message));
     } else if (data.type === 'loaded') {
-      this.view.stock(varietiesFor(this.state.load.count), data.transforms);
+      this.view.stock(this.varieties, data.transforms);
       this.playback = new Playback(data.transforms, PLAYER.start, (buffer) => this.send({ type: 'recycle', buffer }, [buffer]));
       this.recentFrames = [];
       this.recentSteps = [];
       this.lastWish = { x: 0, z: 0 };
       this.set({ loading: false });
       this.onLoaded?.();
+    } else if (data.type === 'cast') {
+      if (data.count) return;
+      // It fizzled, so it does not count as used.
+      this.set({ ready: { ...this.state.ready, [data.power]: 0 } });
+      this.say(FIZZLED[data.power]);
     } else {
+      if (data.basket) this.fill(data.basket);
       this.playback?.push(data);
       this.last = data;
       this.walkDone = data.walkDone;
@@ -160,6 +193,160 @@ export class Engine {
       }
     }
   }
+
+  // Hands
+
+  /** Puts a few words up for a moment. */
+  private say(hint: string) {
+    clearTimeout(this.hintTimer);
+    this.set({ hint });
+    sounds.refuse();
+    this.hintTimer = window.setTimeout(() => this.set({ hint: null }), 2200);
+  }
+
+  private fill(items: number[]) {
+    const had = this.held;
+    const basket: Stack[] = [];
+    for (const item of items) {
+      const variety = this.varieties[item];
+      const stack = basket.find((s) => s.variety === variety);
+      if (stack) stack.items.push(item);
+      else basket.push({ variety, items: [item] });
+    }
+    if (items.length > had) sounds.grab(items.length);
+    const { inHand, target } = this.state;
+    this.set({
+      basket,
+      inHand: basket.some((s) => s.variety === inHand) ? inHand : null,
+      // The first thing picked up is a fair guess at what the player is after.
+      target: target ?? (items.length ? this.varieties[items[0]] : null),
+    });
+  }
+
+  get held() {
+    return this.state.basket.reduce((n, s) => n + s.items.length, 0);
+  }
+
+  /** A ray from a point on the screen, in CSS pixels. */
+  private look(x: number, y: number) {
+    return this.view.ray((x / this.canvas.clientWidth) * 2 - 1, 1 - (y / this.canvas.clientHeight) * 2);
+  }
+
+  /** The surface a ray lands on, brought within reach and kept off the player's own feet. */
+  private landing({ from, dir }: { from: Vec; dir: Vec }): Vec {
+    const hit = cast(this.playback!.poses, this.varieties, from, dir, HANDS.reach);
+    const floor = dir[1] < -0.01 ? -from[1] / dir[1] : Infinity;
+    let x = 0;
+    let z = 0;
+    let y = 0;
+    if (hit.item >= 0 && hit.distance < floor) {
+      x = from[0] + dir[0] * hit.distance;
+      y = Math.max(0, from[1] + dir[1] * hit.distance);
+      z = from[2] + dir[2] * hit.distance;
+    } else {
+      const flat = Math.hypot(dir[0], dir[2]) || 1;
+      const most = Math.sqrt(HANDS.reach ** 2 - PLAYER.eye ** 2);
+      const out = Math.min(most, Math.max(PLAYER.radius + 0.25, floor * flat));
+      x = from[0] + (dir[0] / flat) * out;
+      z = from[2] + (dir[2] / flat) * out;
+    }
+    const mx = ROOM.halfX - 0.1;
+    const mz = ROOM.halfZ - 0.1;
+    return [Math.min(mx, Math.max(-mx, x)), y, Math.min(mz, Math.max(-mz, z))];
+  }
+
+  /** Where the middle of the screen is looking. Powers go off here. */
+  private aim(): Vec {
+    return this.landing(this.look(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2));
+  }
+
+  /** The item a tap at a point on the screen means, or -1. */
+  private itemAt(x: number, y: number, reach: number = HANDS.reach): number {
+    if (!this.playback) return -1;
+    const ray = this.look(x, y);
+    const slack = (HANDS.tapPixels / this.canvas.clientHeight) * 2 * Math.tan((VIEW.fov * Math.PI) / 360);
+    return pick(this.playback.poses, this.varieties, ray.from, ray.dir, reach, slack);
+  }
+
+  private tap = (x: number, y: number) => {
+    if (!this.playback || this.state.job) return;
+    if (this.state.inHand !== null) return this.putAt(x, y, this.state.inHand);
+    const item = this.itemAt(x, y);
+    if (item < 0) {
+      if (this.itemAt(x, y, 40) >= 0) this.say('Too far. Walk closer.');
+      return;
+    }
+    if (this.held >= HANDS.capacity) return this.say('The basket is full. Put something down.');
+    this.send({ type: 'grab', item });
+  };
+
+  /** Puts one of a variety down where a point on the screen is looking. */
+  putAt(x: number, y: number, variety: number) {
+    const stack = this.state.basket.find((s) => s.variety === variety);
+    if (!stack || !this.playback) return;
+    const [px, py, pz] = this.landing(this.look(x, y));
+    this.send({ type: 'put', item: stack.items[stack.items.length - 1], x: px, y: py, z: pz });
+    sounds.put();
+  }
+
+  /** Puts down whatever is in hand, or else the last thing picked up. */
+  private putNext = () => {
+    const { basket, inHand } = this.state;
+    const variety = inHand ?? basket[basket.length - 1]?.variety;
+    if (variety === undefined || this.state.job) return;
+    this.putAt(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2, variety);
+  };
+
+  hold(variety: number) {
+    this.set({ inHand: this.state.inHand === variety ? null : variety });
+  }
+
+  /** Empties the basket at the player's feet, more or less. */
+  tip = () => {
+    if (!this.held || this.state.job) return;
+    const [x, , z] = this.aim();
+    this.send({ type: 'tip', x, z });
+    sounds.put();
+  };
+
+  setTarget(target: number) {
+    this.set({ target });
+  }
+
+  power(power: Power) {
+    const { ready, target, cooldowns, job } = this.state;
+    const now = performance.now();
+    if (job || !this.playback || now < ready[power]) return;
+    if (target === null && (power === 'reveal' || power === 'summon')) {
+      return this.say('Pick a target first, or grab one of what you want.');
+    }
+    if (power === 'summon' && this.held >= HANDS.capacity) return this.say('The basket is full. Put something down.');
+    const [x, , z] = this.aim();
+    if (power === 'reveal') this.view.reveal(target!, now + POWERS.reveal.seconds * 1000);
+    else this.send({ type: 'power', power, target, x, z });
+    if (power === 'levitate') this.view.circle(x, z, POWERS.levitate.radius, now + POWERS.levitate.seconds * 1000);
+    if (power === 'split') this.view.circle(x, z, POWERS.split.radius, now + 1200);
+    sounds[power]();
+    if (cooldowns) this.set({ ready: { ...ready, [power]: now + POWERS[power].cooldown * 1000 } });
+  }
+
+  setCooldowns(cooldowns: boolean) {
+    this.set({ cooldowns, ready: cooldowns ? this.state.ready : NOTHING_USED });
+  }
+  setSound(sound: boolean) {
+    setMuted(!sound);
+    this.set({ sound });
+  }
+
+  private key = (code: string) => {
+    const power = (['reveal', 'levitate', 'summon', 'split'] as const)[Number(code.replace('Digit', '')) - 1];
+    if (code.startsWith('Digit') && power) this.power(power);
+    else if (code === 'KeyQ') this.tip();
+    else if (code === 'KeyT') {
+      const item = this.itemAt(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2);
+      if (item >= 0) this.setTarget(this.varieties[item]);
+    }
+  };
 
   // Every frame
 
@@ -357,6 +544,16 @@ export class Engine {
     return this.view.gpu;
   }
 }
+
+const FIZZLED: Record<Power, string> = {
+  reveal: 'Nothing to reveal.',
+  levitate: 'Nothing there to lift. Look at a heap.',
+  summon: 'None of those in the open nearby.',
+  split: 'No spheres there. Look at some.',
+};
+
+/** What the target button says. */
+export const targetName = (target: number | null) => (target === null ? 'Pick a target' : varietyName(target));
 
 /** How long the walk takes when the physics keeps up. */
 export function walkSeconds(): number {

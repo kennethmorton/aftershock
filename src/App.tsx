@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { COUNTS, LAYOUTS, LAYOUT_NAMES, SOAK, VIEW } from './config.ts';
+import { Play } from './Play.tsx';
 import { Engine, budget, isPhone, walkSeconds } from './engine.ts';
 import { COLUMNS, asMarkdown, inOrder, type Measured, type Row } from './results.ts';
 import type { Stick } from './view/controls.ts';
@@ -29,7 +30,7 @@ const items = (n: number) => n.toLocaleString('en-US');
 
 function Hud({ engine }: { engine: Engine }) {
   const state = useSyncExternalStore(engine.subscribe, () => engine.state);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const { job, load, readout: r } = state;
 
@@ -59,6 +60,7 @@ function Hud({ engine }: { engine: Engine }) {
       </dl>
 
       <Joystick engine={engine} />
+      {!job && !state.loading && <Play engine={engine} showPowers={!open} />}
 
       {job ? (
         <div className="job" role="status">
@@ -97,6 +99,16 @@ function Hud({ engine }: { engine: Engine }) {
                 <small>far items leave physics</small>
               </label>
               <div className="row">
+                <label className="check">
+                  <input type="checkbox" checked={state.cooldowns} onChange={(e) => engine.setCooldowns(e.target.checked)} />
+                  Cooldowns
+                </label>
+                <label className="check">
+                  <input type="checkbox" checked={state.sound} onChange={(e) => engine.setSound(e.target.checked)} />
+                  Sound
+                </label>
+              </div>
+              <div className="row">
                 <button className="go" disabled={state.loading} onClick={() => start(() => engine.benchmark())}>
                   Run benchmark<small>about {Math.ceil(((walkSeconds() + 2) * COUNTS.length * LAYOUTS.length) / 60)} min</small>
                 </button>
@@ -117,7 +129,12 @@ function Hud({ engine }: { engine: Engine }) {
       {state.notice && (
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
-      {!isPhone && !job && !showResults && <p className="hint">Click to look around, WASD to walk, Esc for the mouse</p>}
+      {!isPhone && !job && !showResults && (
+        <p className="hint keys">
+          Click to look around, Esc for the mouse. WASD walks. Click grabs, right click puts down, Q tips the basket out.
+          T targets what you are looking at. 1 to 4 are powers.
+        </p>
+      )}
       <p className="sideways">Turn the phone sideways. Hunting takes two thumbs.</p>
       {showResults && !job && <Results engine={engine} onClose={() => setShowResults(false)} />}
     </div>

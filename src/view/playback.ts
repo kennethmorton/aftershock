@@ -35,6 +35,11 @@ export class Playback {
     this.recycle = recycle;
   }
 
+  /** Where everything is, as of the step on screen. */
+  get poses() {
+    return this.to;
+  }
+
   push(message: StepMessage) {
     this.queue.push(message);
     this.latest = message.step;

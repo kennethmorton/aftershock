@@ -1,6 +1,7 @@
 // Runs the physics off the main thread at a fixed 60 Hz and posts back only what moved.
 import { PHYSICS } from '../config.ts';
 import { readBake } from './bakes.ts';
+import { Hands } from './hands.ts';
 import { varietiesFor } from './items.ts';
 import { MOVED_STRIDE, type FromWorker, type Load, type ToWorker } from './protocol.ts';
 import { STRIDE, bakeName } from './stock.ts';
@@ -12,6 +13,7 @@ const post = (message: FromWorker, transfer: Transferable[] = []) =>
 const STEP_MS = 1000 / PHYSICS.hz;
 
 let world: StoreWorld | null = null;
+let hands: Hands | null = null;
 let run = 0;
 let step = 0;
 let paused = false;
@@ -35,11 +37,13 @@ async function load(message: Load & { run: number }) {
   run = message.run;
   clearTimeout(timer);
   world?.free();
-  world = null;
+  world = hands = null;
   try {
     const [start] = await Promise.all([bake(message), initPhysics()]);
     if (run !== message.run) return; // Something else was asked for meanwhile.
-    world = new StoreWorld(varietiesFor(message.count), start, { asleep: true, dormant: message.dormant });
+    const varieties = varietiesFor(message.count);
+    world = new StoreWorld(varieties, start, { asleep: true, dormant: message.dormant });
+    hands = new Hands(world, varieties);
     // The first step sorts every new body into the broad phase. That is loading, not playing.
     world.step();
     spare = [];
@@ -68,6 +72,7 @@ function tick() {
 
 function stepOnce(w: StoreWorld) {
   const from = performance.now();
+  hands?.step();
   w.step();
   const buffer = spare.pop() ?? new ArrayBuffer(w.count * MOVED_STRIDE * 4);
   const out = new Float32Array(buffer);
@@ -82,9 +87,11 @@ function stepOnce(w: StoreWorld) {
     {
       type: 'step', run, step: ++step, buffer, moved: w.movedCount, x: w.player.x, z: w.player.z,
       ms, bodies: w.stats.bodies, awake: w.stats.awake, walkDone: w.walkDone,
+      ...(hands?.basketChanged && { basket: [...hands.basket] }),
     },
     [buffer],
   );
+  if (hands) hands.basketChanged = false;
 }
 
 self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
@@ -104,6 +111,25 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
     case 'walk':
       world?.startWalk();
       break;
+    case 'grab':
+      hands?.grab(data.item);
+      break;
+    case 'put':
+      hands?.put(data.item, data.x, data.y, data.z);
+      break;
+    case 'tip':
+      hands?.tip(data.x, data.z);
+      break;
+    case 'power': {
+      if (!hands) break;
+      const { power, target, x, z } = data;
+      const count =
+        power === 'levitate' ? hands.levitate(target, x, z)
+        : power === 'split' ? hands.split(x, z)
+        : target === null ? 0 : hands.summon(target);
+      post({ type: 'cast', run, power, count });
+      break;
+    }
     case 'pause':
       paused = data.on;
       due = performance.now();

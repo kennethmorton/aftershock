@@ -67,7 +67,7 @@ legend { padding: 0 0 3px; font-size: 14px; }
 .job progress { width: 110px; accent-color: var(--red); }
 
 .toast {
-  position: absolute; left: 50%; bottom: calc(18px + var(--b)); transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: calc(78px + var(--b)); transform: translateX(-50%);
   max-width: min(460px, 90vw); padding: 9px 16px; border-radius: 8px;
   background: var(--ink); color: var(--paper); font-weight: 700; text-align: center;
 }
@@ -76,7 +76,52 @@ legend { padding: 0 0 3px; font-size: 14px; }
   position: absolute; left: calc(12px + var(--l)); bottom: calc(10px + var(--b));
   padding: 4px 9px; border-radius: 6px; background: rgb(255 246 234 / 0.85);
 }
+.keys { max-width: 250px; }
 .sideways { display: none; }
+
+.crosshair {
+  position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%;
+  background: rgb(255 246 234 / 0.9); border: 2px solid rgb(59 31 43 / 0.7);
+}
+.hud img { display: block; width: 34px; height: 34px; border-radius: 6px; }
+.target {
+  position: absolute; left: 50%; top: calc(10px + var(--t)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px; padding: 4px 12px 4px 6px; text-align: left; white-space: nowrap;
+}
+.target span:only-child { padding-left: 6px; }
+/* Clear of the left thumb on one side and the powers on the other. */
+.tray {
+  position: absolute; left: 50%; bottom: calc(10px + var(--b)); transform: translateX(-50%);
+  display: flex; gap: 6px; max-width: calc(100vw - 350px - var(--l) - var(--r));
+}
+.stacks { display: flex; gap: 5px; min-width: 0; }
+.stacks button { position: relative; flex: none; padding: 5px; min-width: 48px; min-height: 48px; }
+.stacks button[aria-pressed='true'] { background: var(--red); border-color: var(--red); }
+.stacks b {
+  position: absolute; right: 2px; bottom: 2px; min-width: 19px; padding: 1px 4px; border-radius: 9px;
+  background: var(--ink); color: var(--paper); font-size: 14px; text-align: center;
+}
+.tray .stacks { overflow-x: auto; touch-action: pan-x; pointer-events: auto; scrollbar-width: none; }
+.tip { flex: none; }
+.powers {
+  position: absolute; right: calc(12px + var(--r)); bottom: calc(12px + var(--b));
+  display: grid; grid-template-columns: 68px 68px; gap: 8px;
+}
+.powers button {
+  position: relative; overflow: hidden; height: 60px; padding: 0; border-radius: 14px;
+  background: var(--teal); border-color: var(--paper); color: #fff;
+}
+.powers button:disabled { opacity: 1; background: #54786f; }
+.powers i { position: absolute; left: 0; right: 0; bottom: 0; background: rgb(59 31 43 / 0.6); }
+.powers span { position: relative; }
+.chooser {
+  position: absolute; left: 50%; top: calc(64px + var(--t)); transform: translateX(-50%);
+  display: grid; gap: 8px; width: min(640px, calc(100vw - 24px - var(--l) - var(--r)));
+  max-height: calc(100% - 76px - var(--t) - var(--b)); padding: 10px 12px; overflow-y: auto; touch-action: pan-y;
+  border-radius: 10px; background: var(--paper); border: 2px solid var(--line); pointer-events: auto;
+}
+.chooser h2 { font-size: 15px; margin-bottom: 3px; }
+.chooser .stacks { flex-wrap: wrap; }
 
 .stick { position: absolute; left: 0; top: 0; }
 .stick::before, .stick div { content: ''; position: absolute; border-radius: 50%; }
@@ -103,9 +148,13 @@ th { position: sticky; top: 0; background: var(--paper); font-weight: 500; }
 
 @media (orientation: portrait) and (pointer: coarse) {
   .sideways {
-    display: block; position: absolute; left: 0; right: 0; bottom: calc(70px + var(--b)); text-align: center;
-    font-weight: 700; font-size: 18px;
+    display: block; position: absolute; left: calc(10px + var(--l)); bottom: calc(14px + var(--b)); max-width: 190px;
+    padding: 6px 10px; border-radius: 8px; background: rgb(255 246 234 / 0.88); font-weight: 700;
   }
   .corner { top: calc(122px + var(--t)); }
   .job { top: calc(122px + var(--t)); }
+  .target { left: calc(10px + var(--l)); top: calc(122px + var(--t)); transform: none; }
+  .chooser { top: calc(176px + var(--t)); max-height: calc(100% - 190px - var(--t) - var(--b)); }
+  .tray { bottom: calc(150px + var(--b)); max-width: calc(100vw - 24px); }
+  .toast { bottom: calc(214px + var(--b)); width: max-content; }
 }

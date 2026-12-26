@@ -1,6 +1,11 @@
 // Touch: a joystick wherever the left thumb lands, drag to look anywhere on the right half.
-// Computer: click to grab the mouse, WASD or arrows to walk.
+// A quick touch that goes nowhere is a tap, on either half.
+// Computer: click to take the mouse, then left button grabs, right puts down. WASD or arrows to walk.
 import { VIEW } from '../config.ts';
+
+const TAP_MS = 300;
+/** How far a finger can slide and still have tapped, in CSS pixels. */
+const TAP_SLIP = 12;
 
 export interface Stick {
   x: number;
@@ -15,6 +20,11 @@ export class Controls {
   /** The floating joystick, or null when no thumb is down. For drawing. */
   stick: Stick | null = null;
   onStick: (stick: Stick | null) => void = () => {};
+  /** A tap or left click, in CSS pixels. With the mouse captured it is always mid-screen. */
+  onTap: (x: number, y: number) => void = () => {};
+  /** Right click. */
+  onPut: () => void = () => {};
+  onKey: (code: string) => void = () => {};
   /** Set while the benchmark is driving. */
   locked = false;
 
@@ -24,6 +34,12 @@ export class Controls {
   private lookX = 0;
   private lookY = 0;
   private keys = new Set<string>();
+  /** Touches that could still turn out to be taps. */
+  private taps = new Map<number, { x: number; y: number; at: number }>();
+  /** The browser will not give up the mouse, so it works like a finger instead. */
+  private noCapture = false;
+  /** It has given up the mouse at least once. */
+  private captured = false;
 
   constructor(element: HTMLElement) {
     this.element = element;
@@ -40,6 +56,7 @@ export class Controls {
     window.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       this.keys.add(e.code);
+      if (!e.repeat && !this.locked) this.onKey(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.release());
@@ -48,6 +65,7 @@ export class Controls {
   /** Lets go of everything, for when the page loses the thumbs without being told. */
   release() {
     this.keys.clear();
+    this.taps.clear();
     this.moveId = this.lookId = null;
     this.setStick(null);
   }
@@ -64,15 +82,19 @@ export class Controls {
   }
 
   private down = (e: PointerEvent) => {
-    if (e.pointerType === 'mouse') {
-      if (!this.locked && document.pointerLockElement !== this.element) {
-        // Rejects if Escape was pressed a moment ago. Clicking again works.
-        void Promise.resolve(this.element.requestPointerLock()).catch(() => {});
-      }
+    const mouse = e.pointerType === 'mouse';
+    if (mouse && !this.noCapture) {
+      if (this.locked) return;
+      if (document.pointerLockElement === this.element) {
+        if (e.button === 2) this.onPut();
+        else if (e.button === 0) this.onTap(this.element.clientWidth / 2, this.element.clientHeight / 2);
+      } else void this.capture();
       return;
     }
+    if (mouse && e.button === 2) return this.onPut();
+    this.taps.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp });
     this.element.setPointerCapture(e.pointerId);
-    if (e.clientX < window.innerWidth / 2 && this.moveId === null) {
+    if (!mouse && e.clientX < window.innerWidth / 2 && this.moveId === null) {
       this.moveId = e.pointerId;
       this.setStick({ x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
     } else if (this.lookId === null) {
@@ -82,7 +104,19 @@ export class Controls {
     }
   };
 
+  private async capture() {
+    try {
+      await this.element.requestPointerLock();
+      this.captured = true;
+    } catch {
+      // Clicking straight back in after Escape is refused as well, and that is only temporary.
+      if (!this.captured) this.noCapture = true;
+    }
+  }
+
   private move = (e: PointerEvent) => {
+    const tap = this.taps.get(e.pointerId);
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_SLIP) this.taps.delete(e.pointerId);
     if (e.pointerId === this.moveId && this.stick) {
       let dx = e.clientX - this.stick.x;
       let dy = e.clientY - this.stick.y;
@@ -100,6 +134,9 @@ export class Controls {
   };
 
   private up = (e: PointerEvent) => {
+    const tap = this.taps.get(e.pointerId);
+    this.taps.delete(e.pointerId);
+    if (tap && e.type === 'pointerup' && e.timeStamp - tap.at < TAP_MS && !this.locked) this.onTap(tap.x, tap.y);
     if (e.pointerId === this.moveId) {
       this.moveId = null;
       this.setStick(null);

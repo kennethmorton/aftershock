@@ -7,13 +7,16 @@ import { STRIDE } from './stock.ts';
 let ready: Promise<void> | null = null;
 export const initPhysics = () => (ready ??= RAPIER.init());
 
-/** Where an item stands with physics. The other states in the design doc arrive with the gameplay. */
+/** Where an item stands with physics. */
 const OUT = 0; // dormant: no body, just a saved position
 const PINNED = 1; // a fixed body, holding up its neighbours
 const LIVE = 2; // a dynamic body, asleep or awake
+const AWAY = 3; // no body: held, flying, or being moved by a script. See hands.ts
 
 /** Items in neighbouring cells of this size (m) count as touching. As long as the longest item. */
 const TOUCHING = 0.14;
+/** Width of the pinned ring round a spot, in metres. */
+const SPOT_MARGIN = 0.8;
 const SETTLE_DISTANCE_SQ = PHYSICS.settle.distance ** 2;
 /** The dot product of two rotations that far apart. */
 const SETTLE_DOT = Math.cos(PHYSICS.settle.angle / 2);
@@ -67,6 +70,12 @@ export class StoreWorld {
   /** Steps left in which bodies this class added, removed or pinned may wake others by mistake. */
   private disturbed = 0;
   private steps = 0;
+  /** Places where something was just taken, dropped or cast. Kept in physics however far off they are. */
+  private spots: { x: number; z: number; r: number; until: number }[] = [];
+  /** Items a script moved since the last step. */
+  private touched: Uint16Array;
+  private touchedCount = 0;
+  private isTouched: Uint8Array;
   /** Where each awake item was when it last properly moved, and how many steps it has stayed there. */
   private anchor: Float32Array;
   private still: Uint8Array;
@@ -89,6 +98,8 @@ export class StoreWorld {
     this.state = new Uint8Array(count);
     this.anchor = this.transforms.slice();
     this.still = new Uint8Array(count);
+    this.touched = new Uint16Array(count);
+    this.isTouched = new Uint8Array(count);
     this.bodies = new Array(count).fill(null);
     this.dormant = options.dormant;
 
@@ -164,10 +175,17 @@ export class StoreWorld {
   /** Which ring an item belongs in, given the one it is in now. */
   private ringFor(i: number, now: number): number {
     const o = i * STRIDE;
-    const d = Math.hypot(this.transforms[o] - this.player.x, this.transforms[o + 2] - this.player.z);
+    const x = this.transforms[o];
+    const z = this.transforms[o + 2];
+    const d = Math.hypot(x - this.player.x, z - this.player.z);
     if (d < DORMANT.live + (now === LIVE ? DORMANT.hysteresis : 0)) return LIVE;
-    if (d < DORMANT.pinned + (now !== OUT ? DORMANT.hysteresis : 0)) return PINNED;
-    return OUT;
+    let pinned = d < DORMANT.pinned + (now !== OUT ? DORMANT.hysteresis : 0);
+    for (const spot of this.spots) {
+      const gap = Math.hypot(x - spot.x, z - spot.z) - spot.r;
+      if (gap < 0) return LIVE;
+      if (gap < SPOT_MARGIN) pinned = true;
+    }
+    return pinned ? PINNED : OUT;
   }
 
   /**
@@ -184,6 +202,7 @@ export class StoreWorld {
     let changed = false;
     for (let i = batch ? 0 : share; i < this.count; i += batch ? 1 : every) {
       const now = this.state[i];
+      if (now === AWAY) continue;
       const ring = this.dormant ? this.ringFor(i, now) : LIVE;
       if (ring === now) continue;
       const touchesLive = ring === LIVE || now === LIVE;
@@ -202,6 +221,58 @@ export class StoreWorld {
       }
     }
     if (changed) this.disturbed = 2;
+  }
+
+  // What hands.ts needs to pick things up and move them about.
+
+  /** True for an item lying in the store, rather than held or in the air. */
+  lying(i: number) {
+    return this.state[i] !== AWAY;
+  }
+
+  /** Takes an item out of physics so a script can move it. Follow it with stir() where it was. */
+  take(i: number) {
+    if (this.bodies[i]) this.leave(i);
+    this.state[i] = AWAY;
+  }
+
+  /** Marks an item a script has just moved, by writing to `transforms`. */
+  touch(i: number) {
+    if (this.isTouched[i]) return;
+    this.isTouched[i] = 1;
+    this.touched[this.touchedCount++] = i;
+  }
+
+  /** Hands an item back to physics where it is, awake. */
+  giveBack(i: number) {
+    this.enter(i, LIVE, false);
+  }
+
+  /**
+   * Wakes everything within `r` of a place, because what it was resting on may have gone, and keeps the
+   * place in physics for a while. Anything pinned or dormant there comes back first: a pinned item
+   * would just hang in the air.
+   */
+  stir(x: number, z: number, r: number, seconds: number) {
+    this.spots.push({ x, z, r, until: this.steps + seconds * PHYSICS.hz });
+    const t = this.transforms;
+    for (let i = 0; i < this.count; i++) {
+      const now = this.state[i];
+      if (now === AWAY) continue;
+      const gap = Math.hypot(t[i * STRIDE] - x, t[i * STRIDE + 2] - z) - r;
+      if (gap < 0) {
+        if (now === OUT) this.enter(i, LIVE, false);
+        else if (now === PINNED) {
+          this.bodies[i]!.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+          this.state[i] = LIVE;
+        } else this.bodies[i]!.wakeUp();
+      } else if (gap < SPOT_MARGIN && now === OUT) this.enter(i, PINNED, true);
+    }
+  }
+
+  private inSpot(i: number) {
+    const o = i * STRIDE;
+    return this.spots.some((s) => Math.hypot(this.transforms[o] - s.x, this.transforms[o + 2] - s.z) < s.r + TOUCHING);
   }
 
   private movePlayer() {
@@ -251,6 +322,7 @@ export class StoreWorld {
 
   step() {
     this.steps++;
+    if (this.spots.length) this.spots = this.spots.filter((s) => s.until > this.steps);
     this.movePlayer();
     this.sweep();
     this.world.step();
@@ -259,7 +331,7 @@ export class StoreWorld {
 
   /** Reads back the awake items, plus the ones that stopped this step so their last place is not lost. */
   private collect() {
-    const { transforms: t, isAwake, moved, pos, rot } = this;
+    const { transforms: t, isAwake, wasAwake, moved, pos, rot } = this;
     const before = this.awakeList;
     const beforeCount = this.awakeCount;
     const now = this.spareList;
@@ -271,10 +343,20 @@ export class StoreWorld {
       isAwake[i] = 1;
       now[awake++] = i;
     });
+    for (let k = 0; k < beforeCount; k++) wasAwake[before[k]] = 1;
     if (this.disturbed) {
       this.disturbed--;
-      awake = this.hush(now, awake, before, beforeCount);
+      awake = this.hush(now, awake);
     }
+    for (let k = 0; k < awake; k++) {
+      const i = now[k];
+      if (wasAwake[i]) continue;
+      // Woken just now. It has not been still for any time at all, whatever it was doing when it slept,
+      // and it must not go back to sleep in mid-air.
+      if (this.still[i] === PHYSICS.settle.steps) this.damp(i, this.bodies[i]!, false);
+      this.still[i] = 0;
+    }
+    for (let k = 0; k < beforeCount; k++) wasAwake[before[k]] = 0;
     let n = 0;
     for (let k = 0; k < awake; k++) moved[n++] = now[k];
     for (let k = 0; k < beforeCount; k++) if (!isAwake[before[k]] && this.bodies[before[k]]) moved[n++] = before[k];
@@ -305,6 +387,13 @@ export class StoreWorld {
       }
       if (isAwake[i]) this.settle(i, o, body);
     }
+    // Scripts have already written where their items are.
+    for (let k = 0; k < this.touchedCount; k++) {
+      const i = this.touched[k];
+      this.isTouched[i] = 0;
+      if (this.state[i] === AWAY) moved[n++] = i;
+    }
+    this.touchedCount = 0;
     this.movedCount = n;
     this.stats.awake = awake;
     if (this.steps % PHYSICS.settle.every === 0) this.rest();
@@ -348,14 +437,13 @@ export class StoreWorld {
    *
    * It judges whole touching groups, never single items. Sleeping part of a group while the rest is
    * awake breaks Rapier's contacts, and the group sinks through the floor. So one item that was
-   * already moving, or that the player could be touching, keeps everything it touches awake.
+   * already moving, or that the player could be touching, or that was just stirred, keeps everything it touches awake.
    */
-  private hush(now: Uint16Array, count: number, before: Uint16Array, beforeCount: number): number {
+  private hush(now: Uint16Array, count: number): number {
     const { isAwake, wasAwake } = this;
-    for (let k = 0; k < beforeCount; k++) wasAwake[before[k]] = 1;
     let keep = 0;
     this.groups(now, count, (group) => {
-      if (group.some((i) => wasAwake[i] || this.byPlayer(i))) {
+      if (group.some((i) => wasAwake[i] || this.byPlayer(i) || this.inSpot(i))) {
         for (const i of group) now[keep++] = i;
         return;
       }
@@ -364,7 +452,6 @@ export class StoreWorld {
         isAwake[i] = 0;
       }
     });
-    for (let k = 0; k < beforeCount; k++) wasAwake[before[k]] = 0;
     return keep;
   }
 

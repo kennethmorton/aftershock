@@ -66,6 +66,30 @@ export const DORMANT = {
   sweepSteps: 12,
 };
 
+export const HANDS = {
+  /** How far from the eye an item can be grabbed or put down, in metres. */
+  reach: 3.4,
+  /** How far off a tap can be and still count, in CSS pixels. */
+  tapPixels: 44,
+  /** Items the basket holds. The design doc starts at 5 and tops out at 40. */
+  capacity: 20,
+  /** Steps an item spends in the air on its way to the basket, and back out of it. */
+  grabSteps: 14,
+  putSteps: 14,
+};
+
+export type Power = 'reveal' | 'levitate' | 'summon' | 'split';
+export const POWERS = {
+  /** Shows every item of the target variety through the mess. */
+  reveal: { cooldown: 20, seconds: 5 },
+  /** Lifts everything but the target out of a circle. */
+  levitate: { cooldown: 15, seconds: 6, radius: 1, height: 1.65 },
+  /** Pulls target items that nothing is lying on into the basket, nearest first. */
+  summon: { cooldown: 25, most: 20, radius: 8 },
+  /** Sorts the spheres in a circle into one patch per colour. */
+  split: { cooldown: 30, radius: 1.6, colours: 5 },
+};
+
 export const VIEW = {
   fov: 70,
   /** Render resolution cap, in device pixels per CSS pixel. */

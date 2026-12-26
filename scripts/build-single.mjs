@@ -43,7 +43,7 @@ const html = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Aftershock</title>
-<meta name="claude:search" content="Aftershock, a 3D physics stress test for a candy store wrecked by an earthquake. Walk through heaps of up to 8,000 candy bars, gum, taffy and spheres in first person and kick them around, with a joystick on a phone or WASD on a computer. Shows live frame rate and physics timings, with a benchmark, a ten-minute soak and a results table to copy.">
+<meta name="claude:search" content="Aftershock, a 3D physics stress test for a candy store wrecked by an earthquake. Walk through heaps of up to 8,000 candy bars, gum, taffy and spheres in first person kick them around, pick them up, put them down and use four powers, with a joystick on a phone or WASD on a computer. Shows live frame rate and physics timings, with a benchmark, a ten-minute soak and a results table to copy.">
 <style>${text(page, '.css')}</style>
 </head>
 <body>

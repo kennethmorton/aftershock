@@ -8,6 +8,7 @@ export type Shape =
 
 export interface Kind {
   id: string;
+  name: string;
   shape: Shape;
   /** Varieties of this kind. Each one is an InstancedMesh, so each one is a draw call. */
   varieties: number;
@@ -17,11 +18,11 @@ export interface Kind {
 
 /** Box sizes are half-extents, in metres. Everything is oversized: 3 cm is about as small as a thumb and a solver can take. */
 export const KINDS: Kind[] = [
-  { id: 'bar', shape: { kind: 'box', x: 0.068, y: 0.015, z: 0.026 }, varieties: 10, weight: 600 },
-  { id: 'gum', shape: { kind: 'box', x: 0.042, y: 0.015, z: 0.02 }, varieties: 8, weight: 600 },
-  { id: 'gummies', shape: { kind: 'box', x: 0.062, y: 0.018, z: 0.047 }, varieties: 8, weight: 600 },
-  { id: 'taffy', shape: { kind: 'capsule', radius: 0.017, half: 0.026 }, varieties: 10, weight: 800 },
-  { id: 'sphere', shape: { kind: 'sphere', radius: 0.018 }, varieties: 10, weight: 1200 },
+  { id: 'bar', name: 'Bar', shape: { kind: 'box', x: 0.068, y: 0.015, z: 0.026 }, varieties: 10, weight: 600 },
+  { id: 'gum', name: 'Gum', shape: { kind: 'box', x: 0.042, y: 0.015, z: 0.02 }, varieties: 8, weight: 600 },
+  { id: 'gummies', name: 'Gummies', shape: { kind: 'box', x: 0.062, y: 0.018, z: 0.047 }, varieties: 8, weight: 600 },
+  { id: 'taffy', name: 'Taffy', shape: { kind: 'capsule', radius: 0.017, half: 0.026 }, varieties: 10, weight: 800 },
+  { id: 'sphere', name: 'Sphere', shape: { kind: 'sphere', radius: 0.018 }, varieties: 10, weight: 1200 },
 ];
 
 export interface Variety {
@@ -33,6 +34,21 @@ export interface Variety {
 export const VARIETIES: Variety[] = KINDS.flatMap((kind) =>
   Array.from({ length: kind.varieties }, (_, index) => ({ kind, index })),
 );
+
+/** Placeholder names until the invented brands arrive. */
+export const varietyName = (v: number) => `${VARIETIES[v].kind.name} ${VARIETIES[v].index + 1}`;
+
+/** The colour of a sphere, 0 to 4. The two sphere candies share their five colours. */
+export const sphereColour = (v: number) => VARIETIES[v].index % 5;
+
+/** Half-extents of the box round a shape, in its own frame. */
+export function extents(shape: Shape): [number, number, number] {
+  switch (shape.kind) {
+    case 'box': return [shape.x, shape.y, shape.z];
+    case 'capsule': return [shape.radius, shape.half + shape.radius, shape.radius];
+    case 'sphere': return [shape.radius, shape.radius, shape.radius];
+  }
+}
 
 /** Small seeded generator (mulberry32). Same seed, same store. */
 export function rng(seed: number): () => number {

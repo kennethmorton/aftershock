@@ -1,5 +1,5 @@
 // What the page and the physics worker say to each other.
-import type { Layout } from '../config.ts';
+import type { Layout, Power } from '../config.ts';
 
 export interface Load {
   count: number;
@@ -12,6 +12,12 @@ export type ToWorker =
   | { type: 'input'; x: number; z: number }
   | { type: 'dormant'; on: boolean }
   | { type: 'walk' }
+  | { type: 'grab'; item: number }
+  /** Puts one held item on a surface at a place. */
+  | { type: 'put'; item: number; x: number; y: number; z: number }
+  | { type: 'tip'; x: number; z: number }
+  /** Reveal is only drawing, so it never comes here. `target` is a variety. */
+  | { type: 'power'; power: Exclude<Power, 'reveal'>; target: number | null; x: number; z: number }
   | { type: 'pause'; on: boolean }
   /** A spent buffer going home, so stepping never allocates. */
   | { type: 'recycle'; buffer: ArrayBuffer };
@@ -33,9 +39,13 @@ export interface StepMessage {
   bodies: number;
   awake: number;
   walkDone: boolean;
+  /** What is in the basket, oldest first. Only sent when it has changed. */
+  basket?: number[];
 }
 
 export type FromWorker =
   | StepMessage
   | { type: 'loaded'; run: number; transforms: Float32Array }
+  /** How many items a power moved. None means it fizzled. */
+  | { type: 'cast'; run: number; power: Power; count: number }
   | { type: 'failed'; run: number; message: string };
