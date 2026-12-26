@@ -1,7 +1,7 @@
 // What is on the floor. Shapes, sizes and the mix, which copies the full store in docs/DESIGN.md
 // so the draw calls and collider types here are the ones the real game will have.
 
-import { SECTIONS, type Layout } from '../config.ts';
+import { STACK, type Layout } from '../config.ts';
 
 export type Shape =
   | { kind: 'box'; x: number; y: number; z: number }
@@ -10,21 +10,26 @@ export type Shape =
 
 export interface Kind {
   id: string;
+  /** What a shelf of it says over the top. */
   name: string;
+  colour: string;
   shape: Shape;
-  /** Varieties of this kind. Each one is an InstancedMesh, so each one is a draw call. */
+  /** All of a kind's varieties are drawn in one go, so this costs nothing but names. */
   varieties: number;
-  /** Share of the full store's stock. */
+  /** Share of the stress test's stock. The bakes rely on these. */
   weight: number;
 }
 
 /** Box sizes are half-extents, in metres. Everything is oversized: 3 cm is about as small as a thumb and a solver can take. */
 export const KINDS: Kind[] = [
-  { id: 'bar', name: 'Bar', shape: { kind: 'box', x: 0.068, y: 0.015, z: 0.026 }, varieties: 10, weight: 600 },
-  { id: 'gum', name: 'Gum', shape: { kind: 'box', x: 0.042, y: 0.015, z: 0.02 }, varieties: 8, weight: 600 },
-  { id: 'gummies', name: 'Gummies', shape: { kind: 'box', x: 0.062, y: 0.018, z: 0.047 }, varieties: 8, weight: 600 },
-  { id: 'taffy', name: 'Taffy', shape: { kind: 'capsule', radius: 0.017, half: 0.026 }, varieties: 10, weight: 800 },
-  { id: 'sphere', name: 'Sphere', shape: { kind: 'sphere', radius: 0.018 }, varieties: 10, weight: 1200 },
+  { id: 'bar', name: 'Bars', colour: '#c22f4b', shape: { kind: 'box', x: 0.068, y: 0.015, z: 0.026 }, varieties: 16, weight: 600 },
+  { id: 'gum', name: 'Gum', colour: '#17685f', shape: { kind: 'box', x: 0.042, y: 0.015, z: 0.02 }, varieties: 14, weight: 600 },
+  { id: 'gummies', name: 'Gummies', colour: '#7a3f94', shape: { kind: 'box', x: 0.062, y: 0.018, z: 0.047 }, varieties: 12, weight: 600 },
+  { id: 'taffy', name: 'Taffy', colour: '#b0560f', shape: { kind: 'capsule', radius: 0.017, half: 0.026 }, varieties: 14, weight: 800 },
+  { id: 'sphere', name: 'Spheres', colour: '#3b1f2b', shape: { kind: 'sphere', radius: 0.018 }, varieties: 10, weight: 1200 },
+  { id: 'fudge', name: 'Fudge', colour: '#6b3f2a', shape: { kind: 'box', x: 0.022, y: 0.022, z: 0.022 }, varieties: 10, weight: 0 },
+  { id: 'mint', name: 'Mints', colour: '#2f6f9f', shape: { kind: 'box', x: 0.034, y: 0.012, z: 0.034 }, varieties: 10, weight: 0 },
+  { id: 'chocolate', name: 'Chocolates', colour: '#8f2347', shape: { kind: 'box', x: 0.062, y: 0.022, z: 0.05 }, varieties: 8, weight: 0 },
 ];
 
 export interface Variety {
@@ -39,21 +44,39 @@ export const VARIETIES: Variety[] = KINDS.flatMap((kind) =>
 
 /** All invented. The spheres get theirs when they get jars. */
 const NAMES: Record<string, string[]> = {
-  bar: ['Rumbler', 'Crumbolt', 'Big Slab', 'Wobblox', 'Faultline', 'Nougatron', 'Caramagma', 'Thudge', 'Epicenter', 'Kaboomel'],
-  gum: ['Chewdoo', 'Snapjaw', 'Blubble', 'Blort', 'Jawquake', 'Stretchum', 'Chomplet', 'Mintshock'],
-  gummies: ['Wobblins', 'Gloopers', 'Squidgems', 'Quiverlings', 'Blobsters', 'Tremblers', 'Squishkin', 'Gelatoads'],
-  taffy: ['Tugalong', 'Longpull', 'Dawdle', 'Twistle', 'Saltquake', 'Drawl', 'Taffeta', 'Lingerlong', 'Chewster', 'Pullover'],
+  bar: [
+    'Rumbler', 'Crumbolt', 'Big Slab', 'Wobblox', 'Faultline', 'Nougatron', 'Caramagma', 'Thudge', 'Epicenter', 'Kaboomel',
+    'Grumbler', 'Shudder', 'Tectonix', 'Choconaut', 'Wallop', 'Oof',
+  ],
+  gum: [
+    'Chewdoo', 'Snapjaw', 'Blubble', 'Blort', 'Jawquake', 'Stretchum', 'Chomplet', 'Mintshock',
+    'Gnashty', 'Chewnami', 'Smackaroo', 'Gumption', 'Bubblonk', 'Molarity',
+  ],
+  gummies: [
+    'Wobblins', 'Gloopers', 'Squidgems', 'Quiverlings', 'Blobsters', 'Tremblers', 'Squishkin', 'Gelatoads',
+    'Jellybert', 'Flubbins', 'Goobies', 'Sproings',
+  ],
+  taffy: [
+    'Tugalong', 'Longpull', 'Dawdle', 'Twistle', 'Saltquake', 'Taffeta', 'Yankers',
+    'Drawl', 'Lingerlong', 'Chewster', 'Pullover', 'Dillydally', 'Yawnder', 'Stretchel',
+  ],
+  fudge: [
+    'Smidgeon', 'Cubert', 'Nubbin', 'Blockhead', 'Clodhopper', 'Lumpkin', 'Hunkadoo', 'Squarely', 'Fudgement', 'Dollop',
+  ],
+  mint: [
+    'Brrrr', 'Frostbiter', 'Shiverin', 'Snowplow', 'Wintergrin', 'Polar Pete', 'Zingaling', 'Numbskull', 'Breezer', 'Coldsnap',
+  ],
+  chocolate: ['Posh Nosh', 'Fancypants', 'Le Blob', 'Swoonies', 'Ooh La Lump', 'Velveteen', 'Duchess', 'Bonbonanza'],
 };
 export const varietyName = (v: number) => {
   const { kind, index } = VARIETIES[v];
   return NAMES[kind.id]?.[index] ?? `${kind.name} ${index + 1}`;
 };
+export const kindOf = (v: number) => VARIETIES[v].kind.id;
 
-/** The section a variety is shelved in, or -1. */
-export const sectionOf = (v: number) => SECTIONS.findIndex((s) => s.kind === VARIETIES[v].kind.id);
-/** Pieces of a variety in the store: exactly what its slot holds. */
+/** Pieces of a variety in the store: exactly what a slot of its kind holds. */
 export const stockOf = (v: number) => {
-  const s = SECTIONS[sectionOf(v)];
+  const s = STACK[kindOf(v)];
   return s ? s.across * s.high * s.deep : 0;
 };
 export const STORE_COUNT = VARIETIES.reduce((sum, _, v) => sum + stockOf(v), 0);

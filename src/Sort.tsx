@@ -1,97 +1,107 @@
-// The basket, and sorting out of it by finger. Small baskets show every piece. Bigger ones stack them.
-import { useEffect, useRef } from 'react';
-import { SECTIONS } from './config.ts';
+// The basket, and sorting out of it by finger. It starts out as a jumble. Stacking what matches, and
+// showing only what fits the shelf, have to be bought.
+import { useEffect, useRef, useState } from 'react';
 import { isPhone, type Engine } from './engine.ts';
-import { STORE_COUNT, sectionOf, varietiesFor, varietyName } from './sim/items.ts';
+import { placed, valueOf } from './game.ts';
+import { STORE_COUNT, varietiesFor, varietyName } from './sim/items.ts';
 import { picture } from './view/wrappers.ts';
 
 const VARIETY = varietiesFor(STORE_COUNT, 'store');
-/** The biggest basket that still shows its pieces one by one. */
-const SINGLES = 5;
-/** Stacks shown out on the floor. The number beside them says the rest. */
-const PEEK = 8;
+/** Up to this many places, the basket shows the empty ones too. */
+const SMALL = 5;
+/** Tiles shown out on the floor, newest last. The number beside them says the rest. */
+const PEEK = 7;
+/** Tiles shown at a shelf before it takes a second page. */
+const PAGE = 10;
 /** How far a finger moves before a press on a piece is a drag and not a tap. */
 const SLIP = 7;
 /** A finger covers what it holds, so the piece floats this far above it. */
 const LIFT = 46;
 
 interface Tile {
-  key: number;
+  key: string;
   variety: number;
   items: number[];
+}
+
+/** Pieces of the same variety together, or each on its own. */
+function tilesOf(items: number[], stack: boolean): Tile[] {
+  if (!stack) return items.map((item) => ({ key: `i${item}`, variety: VARIETY[item], items: [item] }));
+  const stacks = new Map<number, Tile>();
+  for (const item of items) {
+    const variety = VARIETY[item];
+    const tile = stacks.get(variety);
+    if (tile) tile.items.push(item);
+    else stacks.set(variety, { key: `v${variety}`, variety, items: [item] });
+  }
+  return [...stacks.values()];
 }
 
 export function Basket({ engine }: { engine: Engine }) {
   const { cells, chosen, out, docked, game, hint } = engine.state;
   const tray = useRef<HTMLDivElement>(null);
   const press = useRef<Press | null>(null);
-  const singles = cells.length <= SINGLES;
+  const [turned, setTurned] = useState(0);
   const here = docked !== null;
+  const tidy = valueOf(game, 'tidy');
+  const small = cells.length <= SMALL;
+  const held = cells.filter((c): c is number => c !== null);
 
-  let tiles: (Tile | null)[];
-  if (singles) tiles = cells.map((item, key) => (item === null ? null : { key, variety: VARIETY[item], items: [item] }));
-  else {
-    const stacks = new Map<number, Tile>();
-    for (const item of cells) {
-      if (item === null) continue;
-      const variety = VARIETY[item];
-      const stack = stacks.get(variety);
-      if (stack) stack.items.push(item);
-      else stacks.set(variety, { key: variety, variety, items: [item] });
-    }
-    tiles = [...stacks.values()];
-    // At a shelf, only what goes on it, in the order of its slots.
-    if (here) tiles = tiles.filter((t) => sectionOf(t!.variety) === docked).sort((a, b) => a!.variety - b!.variety);
-  }
-  const held = cells.filter((c) => c !== null).length;
-  const elsewhere = here ? cells.filter((c) => c !== null && sectionOf(VARIETY[c]) !== docked).length : 0;
+  const all: (Tile | null)[] = small && tidy < 2
+    ? cells.map((item) => (item === null ? null : tilesOf([item], false)[0]))
+    : tilesOf(here ? engine.shownAt(docked) : held, tidy > 0);
+  const pages = here ? Math.max(1, Math.ceil(all.length / PAGE)) : 1;
+  const page = Math.min(turned, pages - 1);
+  const shown = here ? all.slice(page * PAGE, (page + 1) * PAGE) : small ? all : all.slice(-PEEK);
 
+  useEffect(() => setTurned(0), [docked]);
   useEffect(() => {
     engine.cellPlace = (item) => {
-      const tile = tray.current?.querySelector(singles ? `[data-item="${item}"]` : `[data-variety="${VARIETY[item]}"]`) ?? tray.current;
+      const tile = [...(tray.current?.querySelectorAll<HTMLElement>('[data-items]') ?? [])]
+        .find((t) => t.dataset.items!.split(' ').includes(String(item))) ?? tray.current;
       if (!tile) return [window.innerWidth / 2, window.innerHeight];
       const r = tile.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2];
     };
-  }, [engine, singles]);
+  }, [engine]);
 
-  const shown = here || singles ? tiles : tiles.slice(0, PEEK);
   return (
     <>
-      <div className={`basket${here ? ' docked' : ''}${singles ? '' : ' stacked'}`} ref={tray}>
-        {shown.map((tile, index) => {
-          if (!tile) return <span key={index} />;
-          const { key, variety, items } = tile;
-          const left = items.filter((i) => !out.includes(i));
-          const item = left[0] ?? items[0];
-          const wrongShelf = here && sectionOf(variety) !== docked;
-          return (
-            <button
-              // Only hidden while it is out. iPhones lose track of a finger if what it pressed goes away.
-              key={key} className={left.length ? (wrongShelf ? 'stray' : undefined) : 'out'} disabled={wrongShelf}
-              data-item={items[0]} data-variety={variety} tabIndex={here ? 0 : -1}
-              aria-pressed={chosen !== null && items.includes(chosen)}
-              aria-label={`${varietyName(variety)}${items.length > 1 ? `, ${items.length}` : ''}`}
-              onPointerDown={(e) => {
-                if (!here || press.current || !left.length) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-                follow(engine, item, press, e.pointerType !== 'mouse');
-              }}
-              // Taps by finger and mouse are dealt with above. This is Enter and Space.
-              onClick={(e) => e.detail === 0 && engine.choose(item)}
-            >
-              <img src={picture(variety)} alt="" draggable={false} />
-              {left.length > 1 && <b>{left.length}</b>}
-            </button>
-          );
-        })}
-        {!here && !singles && <em>{held} of {cells.length}</em>}
+      <div className={`basket${here ? ' docked' : ''}${small ? '' : ' loose'}`} ref={tray}>
+        {pages > 1 && <button className="turn" aria-label="Earlier pieces" disabled={!page} onClick={() => setTurned(page - 1)}>‹</button>}
+        <div className="tiles">
+          {shown.map((tile, index) => {
+            if (!tile) return <span key={index} />;
+            const { key, variety, items } = tile;
+            const left = items.filter((i) => !out.includes(i));
+            const item = left[0] ?? items[0];
+            return (
+              <button
+                // Only hidden while it is out. iPhones lose track of a finger if what it pressed goes away.
+                key={key} className={left.length ? undefined : 'out'} data-items={items.join(' ')}
+                aria-pressed={chosen !== null && items.includes(chosen)}
+                aria-label={`${varietyName(variety)}${items.length > 1 ? `, ${items.length}` : ''}`}
+                onPointerDown={(e) => {
+                  if (!here || press.current || !left.length) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+                  follow(engine, item, press, e.pointerType !== 'mouse');
+                }}
+                // At a shelf, taps by finger and mouse are dealt with above, and this is Enter and Space.
+                onClick={(e) => (!here || e.detail === 0) && engine.choose(item)}
+              >
+                <img src={picture(variety)} alt="" draggable={false} />
+                {left.length > 1 && <b>{left.length}</b>}
+              </button>
+            );
+          })}
+        </div>
+        {pages > 1 && <button className="turn" aria-label="More pieces" disabled={page === pages - 1} onClick={() => setTurned(page + 1)}>›</button>}
+        {!here && !small && <em>{held.length} of {cells.length}</em>}
       </div>
-      {elsewhere > 0 && !singles && <p className="elsewhere">{elsewhere} more for other shelves</p>}
       {hint ? <p className="toast" role="status">{hint}</p>
-        : here && game.shelf.reduce((a, b) => a + b, 0) < 10 && (
-          <p className="toast">{chosen === null ? `Drag each one to its slot` : `${isPhone ? 'Tap' : 'Click'} its slot`}</p>
+        : here && placed(game) < 3 && (
+          <p className="toast">{chosen === null || out.includes(chosen) ? 'Drag a piece to a slot. See if it takes.' : `${isPhone ? 'Tap' : 'Click'} a slot`}</p>
         )}
     </>
   );
@@ -130,5 +140,3 @@ function follow(engine: Engine, item: number, press: { current: Press | null }, 
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
 }
-
-export const sectionName = (section: number | null) => (section === null ? 'Pick a section' : SECTIONS[section].name);

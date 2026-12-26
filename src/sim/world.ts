@@ -2,6 +2,7 @@
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { DORMANT, PHYSICS, PLAYER, ROOM, WALK, type Room } from '../config.ts';
 import { VARIETIES, type Shape } from './items.ts';
+import { insideAny } from './sight.ts';
 import { STRIDE } from './stock.ts';
 
 let ready: Promise<void> | null = null;
@@ -426,16 +427,15 @@ export class StoreWorld {
   private unstick(p: { x: number; y: number; z: number }): boolean {
     const { halfX, halfZ, fixtures } = this.room;
     let stuck = p.y < 0 || Math.abs(p.x) > halfX || Math.abs(p.z) > halfZ;
-    for (const f of fixtures) {
-      const gapX = f.halfX - Math.abs(p.x - f.x);
-      const gapZ = f.halfZ - Math.abs(p.z - f.z);
-      if (gapX <= 0 || gapZ <= 0 || p.y >= f.height) continue;
+    const within = fixtures.find((f) => p.y < f.height && Math.abs(p.x - f.x) < f.halfX && Math.abs(p.z - f.z) < f.halfZ);
+    if (within) {
       stuck = true;
-      // Out of the nearest side that is not up against a wall.
-      const sideX = f.x + Math.sign(p.x - f.x || 1) * (f.halfX + 0.08);
-      const frontZ = f.z + (Math.abs(f.z) + f.halfZ > halfZ - 0.1 ? -Math.sign(f.z) : Math.sign(p.z - f.z || 1)) * (f.halfZ + 0.08);
-      if (gapX < gapZ) p.x = sideX;
-      else p.z = frontZ;
+      // Out of the nearest side that leads somewhere, and not into a wall or the back of another shelf.
+      const { x, z, halfX: hx, halfZ: hz } = within;
+      const ways = [[x - hx - 0.08, p.z], [x + hx + 0.08, p.z], [p.x, z - hz - 0.08], [p.x, z + hz + 0.08]]
+        .filter(([wx, wz]) => Math.abs(wx) < halfX && Math.abs(wz) < halfZ && !insideAny(fixtures, wx, wz, 0))
+        .sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z));
+      if (ways.length) [p.x, p.z] = ways[0];
     }
     if (!stuck) return false;
     p.x = Math.min(halfX - 0.05, Math.max(0.05 - halfX, p.x));

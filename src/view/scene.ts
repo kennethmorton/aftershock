@@ -1,18 +1,18 @@
-// Drawing. One InstancedMesh per variety, one directional light with no shadows, four walls and a floor.
+// Drawing. One InstancedMesh per kind of candy, one directional light with no shadows, four walls and a floor.
 import {
   BackSide, BoxGeometry, CapsuleGeometry, Color, DirectionalLight, DynamicDrawUsage, Fog, Group, HemisphereLight,
-  IcosahedronGeometry, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
+  IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicMaterial, MeshLambertMaterial, PerspectiveCamera, PlaneGeometry,
   RepeatWrapping, RingGeometry, ShaderMaterial, Vector3, Scene, WebGLRenderer, type BufferGeometry,
 } from 'three';
-import { REGISTER, SECTIONS, VIEW, type Room } from '../config.ts';
-import { VARIETIES, type Shape } from '../sim/items.ts';
-import { slotsOf, toWorld, upright } from '../sim/shelf.ts';
+import { REGISTER, SHELVES, VIEW, type Room } from '../config.ts';
+import { KINDS, VARIETIES, type Kind, type Shape } from '../sim/items.ts';
+import { toWorld, upright } from '../sim/shelf.ts';
 import { STRIDE } from '../sim/stock.ts';
 import type { Pose } from './camera.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
-import { Ghosts, ShelfView, counters, dispose, sign } from './shelf.ts';
-import { wrapperTexture } from './wrappers.ts';
+import { Compass, Ghosts, ShelfView, dispose, furniture, sign } from './shelf.ts';
+import { wrapperSheet, wrapperTexture } from './wrappers.ts';
 
 const SKY = '#f7e6d3';
 
@@ -24,31 +24,51 @@ function geometryFor(shape: Shape): BufferGeometry {
   }
 }
 
+/** Paints each item with its own layer of its kind's sheet of wrappers. */
+function sheetMaterial(kind: Kind): MeshLambertMaterial {
+  const material = new MeshLambertMaterial();
+  const sheet = { value: wrapperSheet(kind) };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.sheet = sheet;
+    shader.vertexShader = `attribute float layer;\nvarying vec3 vWrapper;\n${shader.vertexShader}`
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvWrapper = vec3(uv.x, 1.0 - uv.y, layer);');
+    shader.fragmentShader = `uniform highp sampler2DArray sheet;\nvarying vec3 vWrapper;\n${shader.fragmentShader}`
+      .replace('#include <map_fragment>', 'diffuseColor *= texture(sheet, vWrapper);');
+  };
+  return material;
+}
+
 export class StoreView {
   readonly renderer: WebGLRenderer;
   readonly camera = new PerspectiveCamera(VIEW.fov, 1, 0.05, 40);
   private scene = new Scene();
-  private meshes: (InstancedMesh | null)[] = VARIETIES.map(() => null);
+  /** One per kind, in the same order. */
+  private meshes: (InstancedMesh | null)[] = KINDS.map(() => null);
+  private sheets: (MeshLambertMaterial | null)[] = KINDS.map(() => null);
   private geometries = new Map<Shape, BufferGeometry>();
+  /** For pieces drawn one at a time, on the end of a finger. */
   private materials: (MeshLambertMaterial | null)[] = VARIETIES.map(() => null);
   private varieties: Uint8Array = new Uint8Array(0);
-  /** Each item's place in its variety's mesh. */
+  private kinds: Uint8Array = new Uint8Array(0);
+  /** Each item's place in its kind's mesh. */
   private slots = new Uint16Array(0);
-  /** Lowest and highest slot written since the last draw, per variety. */
-  private low = VARIETIES.map(() => Infinity);
-  private high = VARIETIES.map(() => -1);
+  /** Lowest and highest slot written since the last draw, per kind. */
+  private low = KINDS.map(() => Infinity);
+  private high = KINDS.map(() => -1);
 
   /** Reveal: the target variety drawn again on top of everything, swollen so it shows across the room. */
   private glow = new ShaderMaterial({
-    transparent: true, depthTest: false, depthWrite: false, uniforms: { time: { value: 0 } },
+    transparent: true, depthTest: false, depthWrite: false, uniforms: { time: { value: 0 }, only: { value: -1 } },
     vertexShader: `
+      attribute float layer;
+      uniform float only;
       varying float facing;
       void main() {
         vec4 centre = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float swell = max(1.25, -centre.z * 0.4);
         vec4 at = modelViewMatrix * instanceMatrix * vec4(position * swell, 1.0);
         facing = normalize(normalMatrix * mat3(instanceMatrix) * normal).z;
-        gl_Position = projectionMatrix * at;
+        gl_Position = layer == only ? projectionMatrix * at : vec4(0.0, 0.0, 2.0, 1.0);
       }`,
     fragmentShader: `
       uniform float time;
@@ -65,19 +85,22 @@ export class StoreView {
     fragmentShader: 'void main() { gl_FragColor = vec4(0.14, 0.07, 0.12, 0.72); }',
   }));
   /**
-   * Radar: a shell round every piece of a section, a little bigger than it and inside out, so only the
-   * rim shows. It is hidden by whatever is in front, which is what leaves buried pieces off the radar.
+   * The nose: a shell round every piece of one variety, a little bigger than it and inside out, so only
+   * the rim shows. It is hidden by whatever is in front, which is what leaves out buried pieces.
    */
   private outline = new ShaderMaterial({
-    side: BackSide, uniforms: { time: { value: 0 }, player: { value: new Vector3() }, radius: { value: 0 } },
+    side: BackSide,
+    uniforms: { time: { value: 0 }, player: { value: new Vector3() }, radius: { value: 0 }, only: { value: -1 } },
     vertexShader: `
+      attribute float layer;
+      uniform float only;
       uniform vec3 player;
       uniform float radius;
       void main() {
         vec4 centre = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float d = distance(centre.xz, player.xz);
         // Not the ones out of range, on a shelf or in the basket.
-        bool on = d < radius && centre.y > 0.0 && centre.y < 0.6;
+        bool on = layer == only && d < radius && centre.y > 0.0 && centre.y < 0.6;
         float rim = 0.005 + 0.0022 * d;
         vec4 at = instanceMatrix * vec4(position + (abs(position.y) > 0.0 ? sign(position) : normal) * rim, 1.0);
         gl_Position = on ? projectionMatrix * viewMatrix * at : vec4(0.0, 0.0, 2.0, 1.0);
@@ -86,7 +109,8 @@ export class StoreView {
       uniform float time;
       void main() { gl_FragColor = vec4(1.0, 0.62 + 0.2 * sin(time * 4.0), 0.0, 1.0); }`,
   });
-  private outlines: InstancedMesh[] = [];
+  private outlined: InstancedMesh | null = null;
+  private outlinedVariety: number | null = null;
   private revealed: { mesh: InstancedMesh; until: number } | null = null;
   /** Marks the circle a power is working on. */
   private ring = new Mesh(
@@ -95,10 +119,13 @@ export class StoreView {
   private ringUntil = 0;
   private room = new Group();
   private roomIn: Room | null = null;
-  /** One per section, or none in the stress test. */
+  /** One per shelf in the store, or none in the stress test. */
   shelves: ShelfView[] = [];
   private dockedAt = 0;
   private ghosts = new Ghosts();
+  readonly compass = new Compass();
+  /** Reaches the fronts of things on the shelves, which the lamp only grazes. It follows the player round. */
+  private fill = new DirectionalLight('#fff4e4', 1.3);
   private lastDraw = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -109,17 +136,14 @@ export class StoreView {
     const lamp = new DirectionalLight('#ffffff', 1.5);
     lamp.position.set(3, 8, 2);
     this.scene.add(lamp);
-    // Reaches the fronts of things on the shelf, which the lamp only grazes.
-    const fill = new DirectionalLight('#fff4e4', 1.3);
-    fill.position.set(0, 1, 6);
-    this.scene.add(fill);
+    this.scene.add(this.fill);
     this.camera.rotation.order = 'YXZ';
     this.ring.rotation.x = -Math.PI / 2;
     this.ring.visible = false;
     this.dim.visible = false;
     this.dim.frustumCulled = false;
     this.dim.renderOrder = 9;
-    this.scene.add(this.ring, this.dim, this.room, this.ghosts.group);
+    this.scene.add(this.ring, this.dim, this.room, this.ghosts.group, this.compass.group);
   }
 
   private buildRoom(room: Room) {
@@ -127,12 +151,12 @@ export class StoreView {
     this.roomIn = room;
     dispose(this.room);
     this.room.clear();
-    this.shelves = room.fixtures.length ? SECTIONS.map((_, section) => new ShelfView(section)) : [];
+    this.shelves = room.fixtures.length ? SHELVES.map((_, shelf) => new ShelfView(shelf)) : [];
     if (this.shelves.length) {
       const register = sign('Register', '#4b6a74', 1.7, 0.4);
       register.position.set(REGISTER.x, 1.95, room.halfZ - 0.02);
       register.rotation.y = Math.PI;
-      this.room.add(...this.shelves.map((s) => s.group), counters(room.fixtures.slice(SECTIONS.length)), register);
+      this.room.add(...this.shelves.map((s) => s.group), furniture(room), register);
     }
     const { halfX, halfZ, wallHeight } = room;
     const tiles = paint(128, 128, (g) => {
@@ -180,11 +204,8 @@ export class StoreView {
   /** Shows every item of a variety through whatever is on top of it. Times are performance.now(). */
   reveal(variety: number, until: number) {
     this.endReveal();
-    const under = this.meshes[variety];
-    if (!under) return;
-    const mesh = new InstancedMesh(under.geometry, this.glow, 0);
-    mesh.instanceMatrix = under.instanceMatrix;
-    mesh.count = under.count;
+    const mesh = this.again(variety, this.glow);
+    if (!mesh) return;
     mesh.frustumCulled = false;
     mesh.renderOrder = 10;
     this.scene.add(mesh);
@@ -205,28 +226,36 @@ export class StoreView {
     this.ringUntil = until;
   }
 
-  /** Outlines a section's pieces round the player. */
-  radar(section: number | null, radius: number) {
-    for (const mesh of this.outlines) this.scene.remove(mesh);
-    this.outlines = [];
-    if (section === null || !radius) return;
+  /** Outlines the pieces of a variety round the player. */
+  radar(variety: number | null, radius: number) {
+    // Asked for a few times a second, and hardly ever anything new.
+    const { only, radius: now } = this.outline.uniforms;
+    if (this.outlined && variety !== null && this.outlinedVariety === variety && now.value === radius) return;
+    only.value = -1;
+    this.outlinedVariety = variety;
+    if (this.outlined) this.scene.remove(this.outlined);
+    this.outlined = null;
+    if (variety === null || !radius) return;
     this.outline.uniforms.radius.value = radius;
-    for (const v of slotsOf(section)) {
-      const under = this.meshes[v];
-      if (!under) continue;
-      const mesh = new InstancedMesh(under.geometry, this.outline, 0);
-      mesh.instanceMatrix = under.instanceMatrix;
-      mesh.count = under.count;
-      mesh.frustumCulled = false;
-      this.scene.add(mesh);
-      this.outlines.push(mesh);
-    }
+    this.outlined = this.again(variety, this.outline);
+    if (this.outlined) this.scene.add(this.outlined);
+  }
+  /** Draws a variety a second time, with something else for a wrapper. Shares everything with the first. */
+  private again(variety: number, material: ShaderMaterial): InstancedMesh | null {
+    const under = this.meshes[KINDS.indexOf(VARIETIES[variety].kind)];
+    if (!under) return null;
+    material.uniforms.only.value = VARIETIES[variety].index;
+    const mesh = new InstancedMesh(under.geometry, material, 0);
+    mesh.instanceMatrix = under.instanceMatrix;
+    mesh.count = under.count;
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   /** The shelf that show(), fly() and shownAt() are about. They all use its own directions. */
-  dockAt(section: number) {
-    const { x, z, yaw } = SECTIONS[section];
-    this.dockedAt = section;
+  dockAt(shelf: number) {
+    const { x, z, yaw } = SHELVES[shelf];
+    this.dockedAt = shelf;
     this.ghosts.group.position.set(x, 0, z);
     this.ghosts.group.rotation.y = yaw;
   }
@@ -237,12 +266,13 @@ export class StoreView {
   /** Shows a held item at a place in front of the shelf. */
   show(item: number, at: Vec) {
     const v = this.varieties[item];
-    this.ghosts.hold(item, this.geometries.get(VARIETIES[v].kind.shape)!, this.materials[v]!, upright(v), at);
+    const material = (this.materials[v] ??= new MeshLambertMaterial({ map: wrapperTexture(v) }));
+    this.ghosts.hold(item, this.shapeOf(VARIETIES[v].kind.shape), material, upright(v), at);
   }
   /** Where a shown item is in the store. */
   storeAt(item: number): Vec | null {
     const at = this.ghosts.where(item);
-    return at && toWorld(SECTIONS[this.dockedAt], at);
+    return at && toWorld(SHELVES[this.dockedAt], at);
   }
   shownAt(item: number) {
     return this.ghosts.where(item);
@@ -263,29 +293,38 @@ export class StoreView {
     return { from: [position.x, position.y, position.z], dir: [d.x, d.y, d.z] };
   }
 
+  private shapeOf(shape: Shape): BufferGeometry {
+    let geometry = this.geometries.get(shape);
+    if (!geometry) this.geometries.set(shape, (geometry = geometryFor(shape)));
+    return geometry;
+  }
+
   /** Swaps in a new load of items. */
   stock(varieties: Uint8Array, transforms: Float32Array, room: Room) {
     this.buildRoom(room);
     this.ghosts.clear();
     this.radar(null, 0);
+    this.compass.point([], null);
     this.endReveal();
     this.ring.visible = false;
     for (const mesh of this.meshes) {
       if (!mesh) continue;
       this.scene.remove(mesh);
       mesh.dispose();
+      mesh.geometry.dispose();
     }
-    const counts = VARIETIES.map(() => 0);
-    // Items are numbered heap by heap, so a heap's slots sit together and one small upload covers them.
-    this.slots = Uint16Array.from(varieties, (v) => counts[v]++);
+    const counts = KINDS.map(() => 0);
     this.varieties = varieties;
-    this.meshes = VARIETIES.map((variety, v) => {
-      if (!counts[v]) return null;
-      const { shape } = variety.kind;
-      let geometry = this.geometries.get(shape);
-      if (!geometry) this.geometries.set(shape, (geometry = geometryFor(shape)));
-      const material = (this.materials[v] ??= new MeshLambertMaterial({ map: wrapperTexture(v) }));
-      const mesh = new InstancedMesh(geometry, material, counts[v]);
+    this.kinds = varieties.map((v) => KINDS.indexOf(VARIETIES[v].kind));
+    // Items are numbered heap by heap, so a heap's slots sit together and one small upload covers them.
+    this.slots = Uint16Array.from(this.kinds, (k) => counts[k]++);
+    const layers = counts.map((n) => new Float32Array(n));
+    varieties.forEach((v, i) => (layers[this.kinds[i]][this.slots[i]] = VARIETIES[v].index));
+    this.meshes = KINDS.map((kind, k) => {
+      if (!counts[k]) return null;
+      const geometry = this.shapeOf(kind.shape).clone();
+      geometry.setAttribute('layer', new InstancedBufferAttribute(layers[k], 1));
+      const mesh = new InstancedMesh(geometry, (this.sheets[k] ??= sheetMaterial(kind)), counts[k]);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
       this.scene.add(mesh);
@@ -296,7 +335,7 @@ export class StoreView {
 
   /** Writes one item's matrix. Runs for every moving item every frame, so it allocates nothing. */
   place = (i: number, p: Float32Array) => {
-    const v = this.varieties[i];
+    const v = this.kinds[i];
     const slot = this.slots[i];
     const m = this.meshes[v]!.instanceMatrix.array;
     const o = slot * 16;
@@ -337,14 +376,18 @@ export class StoreView {
     }
     const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
     this.lastDraw = now;
-    for (const shelf of this.shelves) shelf.update(dt);
+    for (const shelf of this.shelves) shelf.update(dt, now);
     this.outline.uniforms.time.value = now / 1000;
     this.outline.uniforms.player.value.set(player.x, 0, player.z);
     this.ghosts.update(dt);
     this.camera.position.set(pose.x, pose.y, pose.z);
     this.camera.rotation.set(pose.pitch, pose.yaw, 0);
-    if (this.camera.fov !== pose.fov) {
+    this.fill.position.set(Math.sin(pose.yaw) * 6, 1, Math.cos(pose.yaw) * 6);
+    this.camera.updateMatrixWorld();
+    this.compass.update(this.camera, now, pose.near < 0.1);
+    if (this.camera.fov !== pose.fov || this.camera.near !== pose.near) {
       this.camera.fov = pose.fov;
+      this.camera.near = pose.near;
       this.camera.updateProjectionMatrix();
     }
     this.renderer.render(this.scene, this.camera);

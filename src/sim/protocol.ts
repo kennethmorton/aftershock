@@ -11,16 +11,27 @@ export interface Load {
 export interface Restore {
   /** HELD, SHELVED or neither, for every item. */
   where: Uint8Array;
+  /** The variety each slot belongs to, or -1. */
+  claims: number[];
   /** Where things were lying, or null for where the earthquake left them. */
   poses: Float32Array | null;
   /** Something was moving, or has gone from under something else, so it all has to settle first. */
   loose: boolean;
 }
 
+/** What the player's upgrades come to. */
+export interface Tuning {
+  speed: number;
+  capacity: number;
+  reach: number;
+  /** Pieces the magnet takes at once. */
+  pull: number;
+}
+
 export type ToWorker =
-  | ({ type: 'load'; run: number; speed: number; capacity: number; restore?: Restore } & Load)
+  | ({ type: 'load'; run: number; tuning: Tuning; restore?: Restore } & Load)
   /** The player has bought something. */
-  | { type: 'tune'; speed: number; capacity: number }
+  | { type: 'tune'; tuning: Tuning }
   | { type: 'input'; x: number; z: number }
   | { type: 'dormant'; on: boolean }
   | { type: 'walk' }
@@ -29,8 +40,8 @@ export type ToWorker =
   | { type: 'put'; item: number; x: number; y: number; z: number }
   /** `only` leaves the rest in the basket. */
   | { type: 'tip'; x: number; z: number; only?: number[] }
-  /** Puts a held item in its slot, setting off from a place. */
-  | { type: 'shelve'; item: number; from: [number, number, number] }
+  /** Puts a held item in a slot, setting off from a place. */
+  | { type: 'shelve'; item: number; slot: number; from: [number, number, number] }
   /** Reveal is only drawing, so it never comes here. `target` is a variety. */
   | { type: 'power'; power: Exclude<Power, 'reveal'>; target: number | null; x: number; z: number }
   | { type: 'pause'; on: boolean }

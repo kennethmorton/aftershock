@@ -1,5 +1,6 @@
 // What is printed on the candy. Colour is never the only clue: each has a name or a pattern too.
-import { VARIETIES, varietyName, type Variety } from '../sim/items.ts';
+import { DataArrayTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three';
+import { VARIETIES, varietyName, type Kind, type Variety } from '../sim/items.ts';
 import { draw2d, paint } from './paint.ts';
 
 type Brush = CanvasRenderingContext2D;
@@ -18,7 +19,7 @@ function name(g: Brush, text: string, x: number, y: number, width: number, size:
 
 /** Crimped ends, a border pattern and a label. */
 function bar(g: Brush, index: number, text: string) {
-  const { main, dark, light } = colours(index * 36 + 8);
+  const { main, dark, light } = colours(index * 22.5 + 8);
   g.fillStyle = main;
   g.fillRect(0, 0, 256, 98);
   g.save();
@@ -27,7 +28,7 @@ function bar(g: Brush, index: number, text: string) {
   g.lineWidth = 9;
   for (let x = 24; x < 250; x += 26) {
     g.beginPath();
-    switch (Math.floor(index / 2)) {
+    switch (index % 5) {
       case 0: g.arc(x, 14, 7, 0, 7); g.arc(x, 84, 7, 0, 7); g.fill(); break;
       case 1: g.moveTo(x - 20, 98); g.lineTo(x + 20, 0); g.stroke(); break;
       case 2: g.rect(x - 9, 0, 18, 16); g.rect(x - 9, 82, 18, 16); g.fill(); break;
@@ -48,7 +49,7 @@ function bar(g: Brush, index: number, text: string) {
 
 /** A pale pack with sticks down one end. */
 function gum(g: Brush, index: number, text: string) {
-  const { main, dark } = colours(index * 45 + 20);
+  const { main, dark } = colours(index * 25.7 + 20);
   g.fillStyle = CREAM;
   g.fillRect(0, 0, 200, 96);
   g.fillStyle = main;
@@ -56,13 +57,13 @@ function gum(g: Brush, index: number, text: string) {
   g.fillRect(0, 74, 200, 22);
   g.fillStyle = dark;
   // One to four sticks, thin or thick.
-  for (let n = 0; n <= index % 4; n++) g.fillRect(8 + n * 11, 30, index < 4 ? 5 : 9, 36);
+  for (let n = 0; n <= index % 4; n++) g.fillRect(8 + n * 11, 30, index % 8 < 4 ? 5 : 9, 36);
   name(g, text, 124, 50, 142, 42, dark);
 }
 
 /** A bag: a header with the name on, and a window of blobs. */
 function gummies(g: Brush, index: number, text: string) {
-  const { main, dark, light } = colours(index * 45 + 335);
+  const { main, dark, light } = colours(index * 30 + 335);
   g.fillStyle = main;
   g.fillRect(0, 0, 192, 146);
   g.fillStyle = dark;
@@ -83,17 +84,79 @@ function gummies(g: Brush, index: number, text: string) {
   name(g, text, 96, 49, 162, 40, dark);
 }
 
-/** Twisted paper, told apart only by its stripe: five colours, one stripe or two. */
+/** Twisted paper, told apart only by its stripe: seven colours, one stripe or two. */
 function taffy(g: Brush, index: number) {
-  const { main } = colours((index % 5) * 72 + 8);
+  const { main } = colours((index % 7) * 51 + 8);
   g.fillStyle = CREAM;
   g.fillRect(0, 0, 64, 64);
   g.fillStyle = main;
-  if (index < 5) g.fillRect(0, 21, 64, 22);
+  if (index < 7) g.fillRect(0, 21, 64, 22);
   else {
     g.fillRect(0, 17, 64, 11);
     g.fillRect(0, 36, 64, 11);
   }
+}
+
+/** A cube, plain or white, with something piped on it. Too small for a name. */
+function fudge(g: Brush, index: number) {
+  const pale = index % 2 === 1;
+  g.fillStyle = pale ? '#f0dcb4' : '#6b3f2a';
+  g.fillRect(0, 0, 96, 96);
+  g.strokeStyle = pale ? '#c9a873' : '#4a2818';
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, 90, 90);
+  g.fillStyle = g.strokeStyle = `hsl(${index * 72 + 340} 85% ${pale ? 48 : 68}%)`;
+  g.lineWidth = 13;
+  g.lineCap = 'round';
+  g.beginPath();
+  switch (Math.floor(index / 2)) {
+    case 0: g.arc(48, 48, 21, 0, 7); g.fill(); break;
+    case 1: g.moveTo(26, 26); g.lineTo(70, 70); g.moveTo(70, 26); g.lineTo(26, 70); g.stroke(); break;
+    case 2: g.arc(48, 48, 22, 0, 7); g.stroke(); break;
+    case 3: for (const y of [28, 48, 68]) { g.moveTo(24, y); g.lineTo(72, y); } g.stroke(); break;
+    default: for (const [x, y] of [[31, 31], [65, 31], [31, 65], [65, 65]]) { g.moveTo(x, y); g.arc(x, y, 10, 0, 7); } g.fill();
+  }
+}
+
+/** A square tin: a metal rim, a coloured lid and a badge. */
+function mint(g: Brush, index: number, text: string) {
+  const { main, dark } = colours(index * 36 + 180);
+  g.fillStyle = '#dfe6ea';
+  g.fillRect(0, 0, 160, 160);
+  g.fillStyle = main;
+  g.beginPath();
+  g.roundRect(9, 9, 142, 142, 20);
+  g.fill();
+  g.fillStyle = CREAM;
+  g.beginPath();
+  if (index % 2) g.arc(80, 34, 15, 0, 7);
+  else for (let k = 0; k < 6; k++) { const a = (k * Math.PI) / 3; g.lineTo(80 + 17 * Math.sin(a), 34 - 17 * Math.cos(a)); }
+  g.fill();
+  g.fillRect(9, 60, 142, 46);
+  g.globalAlpha = 0.6;
+  for (let k = 0; k <= index % 5; k++) g.fillRect(74 + (k - (index % 5) / 2) * 18, 120, 11, 11);
+  g.globalAlpha = 1;
+  name(g, text, 80, 84, 130, 40, dark);
+}
+
+/** A box with a ribbon round it, far too pleased with itself. */
+function chocolate(g: Brush, index: number, text: string) {
+  const hue = index * 45 + 300;
+  g.fillStyle = `hsl(${hue} 45% 26%)`;
+  g.fillRect(0, 0, 200, 162);
+  const gold = index % 2 ? '#e8c36a' : `hsl(${hue + 60} 80% 80%)`;
+  g.strokeStyle = g.fillStyle = gold;
+  g.lineWidth = 4;
+  g.strokeRect(9, 9, 182, 144);
+  if (index % 4 < 2) g.fillRect(28, 0, 14, 162);
+  else g.fillRect(0, 122, 200, 14);
+  g.beginPath();
+  if (index < 4) { g.arc(126, 34, 11, 0, 7); g.arc(148, 34, 11, 0, 7); g.rect(131, 30, 12, 22); }
+  else { g.moveTo(137, 18); g.lineTo(155, 36); g.lineTo(137, 54); g.lineTo(119, 36); }
+  g.fill();
+  g.fillStyle = CREAM;
+  g.fillRect(50, 62, 134, 44);
+  name(g, text, 117, 86, 122, 36, `hsl(${hue} 60% 22%)`);
 }
 
 /** Two near-identical candies share five colours. One has a slightly paler band. */
@@ -114,10 +177,35 @@ function wrapper<T>(v: number, use: (w: number, h: number, draw: (g: Brush) => v
     case 'gum': return use(200, 96, (g) => gum(g, index, varietyName(v)));
     case 'gummies': return use(192, 146, (g) => gummies(g, index, varietyName(v)));
     case 'taffy': return use(64, 64, (g) => taffy(g, index));
+    case 'fudge': return use(96, 96, (g) => fudge(g, index));
+    case 'mint': return use(160, 160, (g) => mint(g, index, varietyName(v)));
+    case 'chocolate': return use(200, 162, (g) => chocolate(g, index, varietyName(v)));
     default: return use(64, 64, (g) => sphere(g, index));
   }
 }
 export const wrapperTexture = (v: number) => wrapper(v, paint);
+
+/**
+ * Every wrapper of a kind, as the layers of one texture, so the whole kind is one draw call. The first
+ * row of each layer is the top of the picture, which is upside down to everything else in WebGL.
+ */
+export function wrapperSheet(kind: Kind): DataArrayTexture {
+  const mine = VARIETIES.flatMap((v, i) => (v.kind === kind ? [i] : []));
+  let sheet: { data: Uint8Array<ArrayBuffer>; w: number; h: number } | null = null;
+  mine.forEach((v, layer) => wrapper(v, (w, h, draw) => {
+    sheet ??= { data: new Uint8Array(w * h * 4 * mine.length), w, h };
+    sheet.data.set(draw2d(w, h, draw).getContext('2d')!.getImageData(0, 0, w, h).data, layer * w * h * 4);
+  }));
+  const { data, w, h } = sheet!;
+  const texture = new DataArrayTexture(data, w, h, mine.length);
+  texture.colorSpace = SRGBColorSpace;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 const drawings: HTMLCanvasElement[] = [];
 /** A variety as it looks from the front, for the labels. */

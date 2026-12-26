@@ -1,63 +1,129 @@
-// The rules: what a piece pays, what upgrades cost, and what a saved game looks like. No DOM.
-import { COINS, SECTIONS, UPGRADES, type Upgrade } from './config.ts';
+// The rules: which slot takes what, what a piece pays, what upgrades cost, the goals, and what a saved
+// game looks like. No DOM.
+import { GOALS, MONEY, SHELVES, STACK, UPGRADES, type Stat, type Upgrade } from './config.ts';
 import { HELD, SHELVED } from './sim/hands.ts';
-import { STORE_COUNT, VARIETIES, sectionOf, stockOf, varietiesFor } from './sim/items.ts';
-import { rowOf, slotsOf } from './sim/shelf.ts';
-import type { Restore } from './sim/protocol.ts';
+import { STORE_COUNT, VARIETIES, kindOf, stockOf, varietiesFor } from './sim/items.ts';
+import { SLOTS, kindAt, rowOf, slotsOf } from './sim/shelf.ts';
+import type { Restore, Tuning } from './sim/protocol.ts';
 import { STRIDE } from './sim/stock.ts';
 
-export interface Progress {
-  coins: number;
-  /** Levels bought, 0 to 3. */
-  levels: Record<Upgrade, number>;
-  /** The section being worked on: an index into SECTIONS, or null before the first is picked. */
-  section: number | null;
-  /** Pieces on the shelf, by variety. */
-  shelf: number[];
-  /** Time played, and pieces tried in the wrong slot. */
-  seconds: number;
+/** Things counted as they happen, because the shelves do not show them. */
+export interface Tally {
+  grabbed: number;
+  /** Metres. */
+  walked: number;
+  tipped: number;
+  /** Pieces the magnet has pulled in. */
+  pulled: number;
+  /** Most pieces placed in one visit to a shelf. */
+  haul: number;
+  /** Most pieces placed without a wrong one, and how many it is now. */
+  streak: number;
+  run: number;
   wrong: number;
 }
+export interface Progress {
+  money: number;
+  /** Levels bought. */
+  levels: Record<Upgrade, number>;
+  /** The variety each slot belongs to, or -1 while nobody knows. */
+  claims: number[];
+  /** Pieces on the shelves, by variety. */
+  shelf: number[];
+  tally: Tally;
+  /** Goals that have paid out, by their place in GOALS. */
+  paid: number[];
+  /** Time played. */
+  seconds: number;
+}
+
+export const TRACKS = Object.keys(UPGRADES) as Upgrade[];
+const COUNTED: (keyof Tally)[] = ['grabbed', 'walked', 'tipped', 'pulled', 'haul', 'streak', 'run', 'wrong'];
+const levels = (of: (u: Upgrade) => number) => Object.fromEntries(TRACKS.map((u) => [u, of(u)])) as Record<Upgrade, number>;
+const tally = (of: (c: keyof Tally) => number) => Object.fromEntries(COUNTED.map((c) => [c, of(c)])) as unknown as Tally;
 
 export const newGame = (): Progress => ({
-  coins: 0, levels: { speed: 0, capacity: 0, radar: 0 }, section: null, shelf: VARIETIES.map(() => 0), seconds: 0, wrong: 0,
+  money: 0, levels: levels(() => 0), claims: SLOTS.map(() => -1), shelf: VARIETIES.map(() => 0), tally: tally(() => 0),
+  paid: [], seconds: 0,
 });
+
+// Upgrades
 
 export const valueOf = (p: Progress, upgrade: Upgrade) => UPGRADES[upgrade].values[p.levels[upgrade]];
 /** What the next level costs, or null when there is none. */
 export const priceOf = (p: Progress, upgrade: Upgrade): number | null => UPGRADES[upgrade].prices[p.levels[upgrade]] ?? null;
-export const canBuy = (p: Progress, upgrade: Upgrade) => (priceOf(p, upgrade) ?? Infinity) <= p.coins;
+export const canBuy = (p: Progress, upgrade: Upgrade) => (priceOf(p, upgrade) ?? Infinity) <= p.money;
 
 export function buy(p: Progress, upgrade: Upgrade): Progress {
   if (!canBuy(p, upgrade)) return p;
-  return { ...p, coins: p.coins - priceOf(p, upgrade)!, levels: { ...p.levels, [upgrade]: p.levels[upgrade] + 1 } };
+  return { ...p, money: p.money - priceOf(p, upgrade)!, levels: { ...p.levels, [upgrade]: p.levels[upgrade] + 1 } };
 }
+export const tuningOf = (p: Progress): Tuning => ({
+  speed: valueOf(p, 'speed'), capacity: valueOf(p, 'capacity'), reach: valueOf(p, 'reach'), pull: valueOf(p, 'magnet'),
+});
 
-const STOCK = SECTIONS.map((_, section) => slotsOf(section).reduce((sum, v) => sum + stockOf(v), 0));
-export const stockIn = (section: number) => STOCK[section];
-export const shelvedIn = (p: Progress, section: number) => slotsOf(section).reduce((sum, v) => sum + p.shelf[v], 0);
-export const isDone = (p: Progress, section: number) => shelvedIn(p, section) === stockIn(section);
-export const allDone = (p: Progress) => SECTIONS.every((_, section) => isDone(p, section));
+// Shelves
+
+/** What is on a slot: how many, out of how many. An unclaimed one is empty, and gives nothing away. */
+export const inSlot = (p: Progress, slot: number) => (p.claims[slot] < 0 ? 0 : p.shelf[p.claims[slot]]);
+export const isFull = (p: Progress, slot: number) => p.claims[slot] >= 0 && inSlot(p, slot) === stockOf(p.claims[slot]);
+/** Whether the player has worked out what a shelf is for. */
+export const isOpen = (p: Progress, shelf: number) => slotsOf(shelf).some((slot) => p.claims[slot] >= 0);
+export const shelfDone = (p: Progress, shelf: number) => slotsOf(shelf).every((slot) => isFull(p, slot));
+export const placed = (p: Progress) => p.shelf.reduce((a, b) => a + b, 0);
+export const allDone = (p: Progress) => placed(p) === STORE_COUNT;
+
+/** Every slot a variety would be let into: its own, or any free one on a shelf for its kind. */
+export function homes(p: Progress, variety: number): number[] {
+  const own = p.claims.indexOf(variety);
+  if (own >= 0) return [own];
+  return p.claims.flatMap((claim, slot) => (claim < 0 && kindAt(slot) === kindOf(variety) ? [slot] : []));
+}
 
 export interface Payment {
   progress: Progress;
-  coins: number;
-  /** The biggest thing this piece finished. */
-  finished: 'piece' | 'row' | 'slot' | 'section';
+  money: number;
+  /** The biggest thing this piece did. */
+  finished: 'piece' | 'claim' | 'row' | 'slot' | 'shelf';
 }
-/** A piece has landed in its slot, making `count` there. */
-export function pay(p: Progress, variety: number, count: number): Payment {
-  const section = sectionOf(variety);
+/** A piece has landed in a slot, making `count` there. `haul` is how many this visit to the shelf has placed. */
+export function pay(p: Progress, slot: number, variety: number, count: number, haul: number): Payment {
+  const claim = count === 1;
   const shelf = p.shelf.map((n, v) => (v === variety ? count : n));
-  const next = { ...p, shelf };
-  const row = count % rowOf(SECTIONS[section]) === 0;
-  const slot = count === stockOf(variety);
-  const whole = slot && isDone(next, section);
-  const coins = COINS.piece + (row ? COINS.row : 0) + (slot ? COINS.slot : 0) + (whole ? COINS.section : 0);
+  const claims = p.claims.map((v, i) => (i === slot ? variety : v));
+  const run = p.tally.run + 1;
+  const counted = { ...p.tally, run, streak: Math.max(p.tally.streak, run), haul: Math.max(p.tally.haul, haul) };
+  const next = { ...p, shelf, claims, tally: counted };
+  const row = count % rowOf(kindOf(variety)) === 0;
+  const full = isFull(next, slot);
+  const whole = full && shelfDone(next, SLOTS[slot].shelf);
+  const money = MONEY.piece + (claim ? MONEY.claim : 0) + (row ? MONEY.row : 0) + (full ? MONEY.slot : 0) + (whole ? MONEY.shelf : 0);
   return {
-    progress: { ...next, coins: p.coins + coins }, coins,
-    finished: whole ? 'section' : slot ? 'slot' : row ? 'row' : 'piece',
+    progress: { ...next, money: p.money + money }, money,
+    finished: whole ? 'shelf' : full ? 'slot' : row ? 'row' : claim ? 'claim' : 'piece',
   };
+}
+
+// Goals
+
+/** How far along each thing that goals count is. */
+export function statOf(p: Progress, stat: Stat): number {
+  switch (stat) {
+    case 'placed': return placed(p);
+    case 'claimed': return p.claims.filter((v) => v >= 0).length;
+    case 'full': return p.claims.filter((_, slot) => isFull(p, slot)).length;
+    case 'opened': return SHELVES.filter((_, shelf) => isOpen(p, shelf)).length;
+    case 'shelves': return SHELVES.filter((_, shelf) => shelfDone(p, shelf)).length;
+    case 'bought': return TRACKS.reduce((sum, u) => sum + p.levels[u], 0);
+    default: return stat in STACK ? p.shelf.reduce((sum, n, v) => sum + (kindOf(v) === stat ? n : 0), 0) : p.tally[stat as keyof Tally];
+  }
+}
+
+/** Pays out every goal that has been reached and not paid for yet. */
+export function award(p: Progress): { progress: Progress; won: number[] } {
+  const won = GOALS.flatMap(([, stat, count], goal) => (!p.paid.includes(goal) && statOf(p, stat) >= count ? [goal] : []));
+  if (!won.length) return { progress: p, won };
+  return { won, progress: { ...p, paid: [...p.paid, ...won], money: p.money + won.reduce((sum, goal) => sum + GOALS[goal][3], 0) } };
 }
 
 // Saving
@@ -65,9 +131,9 @@ export function pay(p: Progress, variety: number, count: number): Payment {
 export interface Saved extends Restore {
   progress: Progress;
 }
-const VERSION = 1;
+const VERSION = 2;
 const KINDS_OF_ITEM = varietiesFor(STORE_COUNT, 'store');
-/** Metres to a 16-bit number. The store is 18 m long, so this is about a third of a millimetre. */
+/** Metres to a 16-bit number. The store is 20 m long, so this is about a third of a millimetre. */
 const FINE = 3200;
 
 function toText(bytes: Uint8Array): string {
@@ -77,16 +143,9 @@ function toText(bytes: Uint8Array): string {
 }
 const toBytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-/** The shelf counts always follow from where the items are, so the two can never disagree. */
-function shelfFrom(where: Uint8Array): number[] {
-  const shelf = VARIETIES.map(() => 0);
-  where.forEach((place, i) => place === SHELVED && shelf[KINDS_OF_ITEM[i]]++);
-  return shelf;
-}
-
-/** Everything, down to where each piece is lying. About 50 KB. */
-export function write({ progress, where, poses, loose }: Saved): string {
-  const { coins, levels, section, seconds, wrong } = progress;
+/** Everything, down to where each piece is lying. About 60 KB. */
+export function write({ progress, where, poses, loose }: Omit<Saved, 'claims'>): string {
+  const { shelf: _, ...rest } = progress;
   const packed = new Int16Array(STORE_COUNT * STRIDE);
   if (poses) {
     for (let i = 0; i < STORE_COUNT; i++) {
@@ -98,8 +157,7 @@ export function write({ progress, where, poses, loose }: Saved): string {
     }
   }
   return JSON.stringify({
-    version: VERSION, coins, levels, section, seconds, wrong, loose, where: toText(where),
-    poses: poses && toText(new Uint8Array(packed.buffer)),
+    version: VERSION, ...rest, loose, where: toText(where), poses: poses && toText(new Uint8Array(packed.buffer)),
   });
 }
 
@@ -116,43 +174,63 @@ export function read(text: string | null): Saved | null {
       if (packed.length !== STORE_COUNT * STRIDE) return null;
       poses = Float32Array.from(packed, (n, o) => (o % STRIDE < 3 ? n / FINE : n / 32767));
     }
-    return { progress: checked(s, where), where, poses, loose: !!s.loose };
+    return checked(s, where, poses, !!s.loose);
   } catch {
     return null;
   }
 }
 
-function checked(s: Partial<Progress>, where: Uint8Array): Progress {
+/** Puts a save back together, making sure that no part of it disagrees with another. */
+function checked(s: Partial<Progress>, where: Uint8Array, poses: Float32Array | null, loose: boolean): Saved {
   const whole = (n: unknown, most: number) => Math.min(most, Math.max(0, Math.floor(Number(n)) || 0));
+  const shelf = VARIETIES.map(() => 0);
+  where.forEach((place, i) => place === SHELVED && shelf[KINDS_OF_ITEM[i]]++);
+  const claims = SLOTS.map((_, slot) => {
+    const v = Number(s.claims?.[slot] ?? -1);
+    return Number.isInteger(v) && v >= 0 && v < VARIETIES.length && shelf[v] && kindOf(v) === kindAt(slot) ? v : -1;
+  }).map((v, slot, all) => (all.indexOf(v) === slot ? v : -1));
+  // Anything on a shelf has to have a slot.
+  shelf.forEach((n, v) => {
+    if (n && !claims.includes(v)) claims[claims.findIndex((c, slot) => c < 0 && kindAt(slot) === kindOf(v))] = v;
+  });
   return {
-    coins: whole(s.coins, 1e6),
-    levels: { speed: whole(s.levels?.speed, 3), capacity: whole(s.levels?.capacity, 3), radar: whole(s.levels?.radar, 3) },
-    section: s.section === null || s.section === undefined ? null : whole(s.section, SECTIONS.length - 1),
-    seconds: whole(s.seconds, 1e7), wrong: whole(s.wrong, 65535), shelf: shelfFrom(where),
+    where, poses, loose, claims,
+    progress: {
+      money: whole(s.money, 1e6), levels: levels((u) => whole(s.levels?.[u], UPGRADES[u].prices.length)), claims, shelf,
+      tally: tally((c) => whole(s.tally?.[c], 1e7)), seconds: whole(s.seconds, 1e7),
+      paid: [...new Set(s.paid ?? [])].filter((goal) => GOALS[goal]),
+    },
   };
 }
 
-const PREFIX = 'AFTERSHOCK1-';
-const HEADER = 14;
+const PREFIX = 'AFTERSHOCK2-';
+/** The numbers in a code, then a byte per level and per slot, a bit per goal, and a bit per piece. */
+const numbers = (p: Progress) => [p.money, p.seconds, ...COUNTED.map((c) => p.tally[c])];
+const PARTS = { check: 2, numbers: (2 + COUNTED.length) * 4, levels: TRACKS.length, claims: SLOTS.length, goals: 16, pieces: Math.ceil(STORE_COUNT / 8) };
+const SIZE = Object.values(PARTS).reduce((a, b) => a + b, 0);
 /** A tiny check that a pasted code came through whole. */
 const sumOf = (bytes: Uint8Array) => bytes.reduce((sum, b) => (sum * 31 + b) & 0xffff, 7);
+const setBit = (bytes: Uint8Array, at: number, n: number) => (bytes[at + (n >> 3)] |= 1 << (n & 7));
+const getBit = (bytes: Uint8Array, at: number, n: number) => (bytes[at + (n >> 3)] >> (n & 7)) & 1;
 
 /**
  * The progress as a code short enough to paste into a message. It knows what is on the shelves but not
  * where the rest was lying, so everything else goes back to where the earthquake left it.
  */
-export function toCode({ coins, levels, section, seconds, wrong }: Progress, where: Uint8Array): string {
-  const bytes = new Uint8Array(HEADER + Math.ceil(STORE_COUNT / 8));
+export function toCode(p: Progress, where: Uint8Array): string {
+  const bytes = new Uint8Array(SIZE);
   const view = new DataView(bytes.buffer);
-  view.setUint32(2, coins);
-  view.setUint8(6, levels.speed | (levels.capacity << 2) | (levels.radar << 4));
-  view.setUint8(7, section ?? 255);
-  view.setUint32(8, Math.floor(seconds));
-  view.setUint16(12, Math.min(65535, wrong));
-  where.forEach((place, i) => {
-    if (place === SHELVED) bytes[HEADER + (i >> 3)] |= 1 << (i & 7);
-  });
-  view.setUint16(0, sumOf(bytes.subarray(2)));
+  let at = PARTS.check;
+  for (const n of numbers(p)) {
+    view.setUint32(at, Math.floor(n));
+    at += 4;
+  }
+  for (const u of TRACKS) bytes[at++] = p.levels[u];
+  for (const v of p.claims) bytes[at++] = v < 0 ? 255 : v;
+  for (const goal of p.paid) setBit(bytes, at, goal);
+  at += PARTS.goals;
+  where.forEach((place, i) => place === SHELVED && setBit(bytes, at, i));
+  view.setUint16(0, sumOf(bytes.subarray(PARTS.check)));
   return PREFIX + toText(bytes);
 }
 
@@ -162,17 +240,18 @@ export function fromCode(code: string): Saved | null {
     if (!text.startsWith(PREFIX)) return null;
     const bytes = toBytes(text.slice(PREFIX.length));
     const view = new DataView(bytes.buffer);
-    if (bytes.length !== HEADER + Math.ceil(STORE_COUNT / 8) || view.getUint16(0) !== sumOf(bytes.subarray(2))) return null;
-    const where = Uint8Array.from({ length: STORE_COUNT }, (_, i) => ((bytes[HEADER + (i >> 3)] >> (i & 7)) & 1 ? SHELVED : 0));
-    const levels = view.getUint8(6);
-    const section = view.getUint8(7);
-    return {
-      progress: checked({
-        coins: view.getUint32(2), levels: { speed: levels & 3, capacity: (levels >> 2) & 3, radar: (levels >> 4) & 3 },
-        section: section === 255 ? null : section, seconds: view.getUint32(8), wrong: view.getUint16(12),
-      }, where),
-      where, poses: null, loose: true,
-    };
+    if (bytes.length !== SIZE || view.getUint16(0) !== sumOf(bytes.subarray(PARTS.check))) return null;
+    let at = PARTS.check;
+    const number = () => view.getUint32((at += 4) - 4);
+    const money = number();
+    const seconds = number();
+    const counted = tally(number);
+    const bought = levels(() => bytes[at++]);
+    const claims = SLOTS.map(() => (bytes[at] === 255 ? (at++, -1) : bytes[at++]));
+    const paid = GOALS.flatMap((_, goal) => (getBit(bytes, at, goal) ? [goal] : []));
+    at += PARTS.goals;
+    const where = Uint8Array.from({ length: STORE_COUNT }, (_, i) => (getBit(bytes, at, i) ? SHELVED : 0));
+    return checked({ money, seconds, tally: counted, levels: bought, claims, paid }, where, null, true);
   } catch {
     return null;
   }
@@ -185,7 +264,7 @@ let spare: string | null = null;
  * Local storage and not IndexedDB, because it writes before it returns. A phone that is being put away
  * does not wait for anything slower. Returns whether it was kept.
  */
-export function keep(saved: Saved): boolean {
+export function keep(saved: Omit<Saved, 'claims'>): boolean {
   spare = write(saved);
   try {
     localStorage.setItem(KEY, spare);

@@ -92,11 +92,18 @@ legend { padding: 0 0 3px; font-size: 14px; }
 /* Down the left, which is the one side of a shelf with room beside it. */
 .status { position: absolute; left: calc(10px + var(--l)); top: calc(10px + var(--t)); display: grid; gap: 5px; justify-items: start; }
 .readout ~ .status { left: calc(236px + var(--l)); }
-.progress { padding: 5px 11px 8px; min-width: 138px; text-align: left; font-weight: 500; font-variant-numeric: tabular-nums; }
-.progress b { font-size: 21px; }
+.progress { display: grid; padding: 5px 11px 8px; width: 152px; text-align: left; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.progress b { font-size: 18px; }
+.progress em, .goals em { font-style: normal; font-weight: 700; color: var(--teal); }
 progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-color: var(--teal); }
-.coins { padding: 3px 10px; border-radius: 7px; background: #ffd34d; font-variant-numeric: tabular-nums; }
-.coins b { font-size: 19px; }
+.money { padding: 3px 10px; border-radius: 7px; background: #ffd34d; font-variant-numeric: tabular-nums; }
+.money b { font-size: 19px; }
+.won {
+  position: absolute; left: 50%; top: calc(10px + var(--t)); transform: translateX(-50%); max-width: calc(100vw - 350px); padding: 7px 14px;
+  border-radius: 8px; background: #ffd34d; border: 2px solid var(--ink); font-size: 18px; text-align: center; animation: drop 0.3s ease-out;
+}
+.won b { font-size: 21px; }
+@keyframes drop { from { transform: translate(-50%, -60px); } }
 .panel.menu { width: 268px; }
 .menu p { font-size: 15px; }
 .menu .bad { color: var(--red); font-weight: 700; }
@@ -121,62 +128,56 @@ progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-col
 /* The basket: small and out of the way on a hunt, spread along the bottom at the shelf. */
 .basket {
   position: absolute; left: 50%; bottom: calc(10px + var(--b)); transform: translateX(-50%);
-  display: grid; grid-template-columns: repeat(5, 74px); gap: 5px; padding: 6px;
-  border-radius: 12px; background: rgb(59 31 43 / 0.55);
+  display: flex; align-items: center; gap: 5px; padding: 6px; border-radius: 12px; background: rgb(59 31 43 / 0.55);
 }
-.hud .basket > * { min-height: 0; height: 36px; padding: 3px; border-radius: 7px; border: 2px solid transparent; }
-.basket > span { background: rgb(255 246 234 / 0.16); }
-.hud .basket button { background: var(--paper); pointer-events: none; animation: arrive 0.18s ease-out; }
-.hud .basket img { width: 100%; height: 100%; border-radius: 3px; }
-.hud .basket.docked { width: min(700px, calc(100vw - 20px - var(--l) - var(--r))); grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 8px; }
-.hud .basket.docked > * { height: 66px; padding: 7px 5px; }
-.hud .basket.docked button { pointer-events: auto; touch-action: none; animation: none; cursor: grab; }
-.hud .basket button[aria-pressed='true'] { background: #ffd34d; border-color: var(--red); transform: translateY(-9px); }
-.hud .basket button.out { opacity: 0; }
+.tiles { display: grid; grid-template-columns: repeat(5, 74px); gap: 5px; flex: 1; min-width: 0; }
+.loose .tiles { display: flex; }
+.hud .tiles > * { position: relative; min-height: 0; height: 36px; min-width: 0; padding: 3px; border-radius: 7px; border: 2px solid transparent; }
+.loose .tiles > * { width: 50px; }
+.tiles > span { background: rgb(255 246 234 / 0.16); }
+.hud .tiles button { background: var(--paper); animation: arrive 0.18s ease-out; }
+.hud .tiles img { width: 100%; height: 100%; border-radius: 3px; }
+.hud .basket.docked { width: min(700px, calc(100vw - 20px - var(--l) - var(--r))); padding: 8px; }
+.docked .tiles { grid-template-columns: repeat(5, 1fr); gap: 8px; justify-content: center; min-height: 66px; }
+.hud .docked .tiles > * { height: 66px; padding: 7px 5px; }
+.docked.loose .tiles > * { flex: 1 1 0; max-width: 120px; }
+.hud .docked .tiles button { touch-action: none; animation: none; cursor: grab; }
+.hud .tiles button[aria-pressed='true'] { background: #ffd34d; border-color: var(--red); transform: translateY(-9px); }
+.hud .tiles button.out { opacity: 0; }
+.hud .basket .turn { width: 38px; height: 66px; padding: 0; font-size: 30px; }
 @keyframes arrive { from { transform: translateY(-14px) scale(1.15); } }
-/* A bigger basket is stacked by variety, with how many on each. */
-.hud .basket.stacked { display: flex; align-items: center; }
-.hud .basket.stacked button { position: relative; width: 52px; }
 .basket b {
   position: absolute; right: -3px; bottom: -4px; min-width: 19px; padding: 1px 4px; border-radius: 9px;
   background: var(--ink); color: var(--paper); font-size: 14px; text-align: center;
 }
-.hud .basket em { height: auto; padding: 0 5px; color: var(--paper); font-style: normal; font-weight: 700; white-space: nowrap; }
-.hud .basket.docked.stacked { justify-content: center; }
-.hud .basket.docked.stacked button { flex: 1 1 0; max-width: 120px; }
-.hud .basket button.stray { opacity: 0.35; cursor: default; }
-.leave { position: absolute; left: calc(10px + var(--l)); top: calc(100px + var(--t)); }
-.elsewhere {
-  position: absolute; left: calc(10px + var(--l)); top: calc(150px + var(--t)); width: 138px; padding: 5px 9px;
-  border-radius: 7px; background: rgb(255 246 234 / 0.88);
-}
+.basket em { padding: 0 5px; color: var(--paper); font-style: normal; font-weight: 700; white-space: nowrap; }
+.actions .go { border-color: var(--paper); }
+.leave { position: absolute; left: calc(10px + var(--l)); top: calc(134px + var(--t)); }
 /* Beside the shelf, out of the way of the labels. */
-.docked ~ .toast { left: calc(10px + var(--l)); bottom: auto; top: calc(200px + var(--t)); transform: none; width: 138px; padding: 8px 10px; text-align: left; }
+.docked ~ .toast { left: calc(10px + var(--l)); bottom: auto; top: calc(182px + var(--t)); transform: none; width: 138px; padding: 8px 10px; text-align: left; }
 
-.sheet, .shop {
-  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(660px, calc(100vw - 24px));
+.sheet {
+  z-index: 3; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(660px, calc(100vw - 24px));
   max-height: calc(100% - 16px - var(--t) - var(--b)); overflow-y: auto; touch-action: pan-y; pointer-events: auto;
   display: grid; gap: 10px; padding: 14px 18px; border-radius: 14px; background: var(--paper); border: 2px solid var(--line);
 }
 .sheet h1 { font-size: 30px; line-height: 1; }
 .sheet > p { font-size: 17px; max-width: 62ch; }
-.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.cards button { display: grid; gap: 6px; padding: 0 0 9px; overflow: hidden; align-content: start; }
-.cards button[aria-pressed='true'] { background: #ffe9b0; border-color: var(--ink); color: var(--ink); }
-.cards strong { padding: 5px; color: var(--paper); font-size: 21px; }
-.cards small { font-size: 15px; font-variant-numeric: tabular-nums; }
-.cards progress { width: calc(100% - 20px); margin: 0 10px; }
-.samples { display: flex; justify-content: center; gap: 5px; height: 34px; padding: 0 6px; }
-.hud .samples img { flex: 1 1 0; min-width: 0; height: 100%; border-radius: 0; }
-.shop { width: min(480px, calc(100vw - 24px)); }
-.shop header { display: flex; align-items: center; gap: 14px; }
-.shop h2 { font-size: 26px; margin-right: auto; }
-.shop header b { font-size: 21px; }
-.offer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 9px; border-top: 1px solid var(--line); }
+.sheet header { position: sticky; top: -14px; z-index: 1; display: flex; align-items: center; gap: 14px; margin: -14px -18px 0; padding: 12px 18px 8px; background: var(--paper); }
+.sheet header h1 { margin-right: auto; }
+.goals, .offers { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; padding: 0; list-style: none; }
+.goals li { display: grid; grid-template-columns: 1fr auto; align-items: baseline; padding: 7px 0 9px; border-top: 1px solid var(--line); }
+.goals progress { grid-column: 1 / -1; }
+.goals .done { opacity: 0.5; }
+.goals small { font-size: 15px; font-variant-numeric: tabular-nums; }
+.offer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); line-height: 1.15; }
 .offer strong { font-size: 19px; }
 .offer small { font-size: 15px; }
 .offer span { display: block; font-variant-numeric: tabular-nums; }
-.offer button { flex: none; min-width: 104px; }
+.offer button { flex: none; min-width: 74px; }
+.offer i { display: flex; gap: 3px; margin-top: 5px; }
+.offer u { width: 14px; height: 5px; border-radius: 3px; background: var(--line); }
+.offer u.on { background: var(--teal); }
 
 /* Clear of the left thumb on one side and the powers on the other. */
 .tray {
@@ -246,18 +247,21 @@ th { position: sticky; top: 0; background: var(--paper); font-weight: 500; }
   .chooser { top: calc(176px + var(--t)); max-height: calc(100% - 190px - var(--t) - var(--b)); }
   .tray { bottom: calc(150px + var(--b)); max-width: calc(100vw - 24px); }
   .readout ~ .status { left: calc(10px + var(--l)); top: calc(122px + var(--t)); }
-  .hud .basket { bottom: calc(66px + var(--b)); grid-template-columns: repeat(5, 62px); }
-  .hud .basket.docked { bottom: calc(10px + var(--b)); gap: 5px; }
-  .hud .basket.stacked button { width: 44px; }
+  .hud .basket { bottom: calc(66px + var(--b)); }
+  .tiles { grid-template-columns: repeat(5, 62px); }
+  .loose .tiles > * { width: 40px; }
   /* The number at the end has the rest. */
-  .hud .basket.stacked:not(.docked) button:nth-child(n + 6) { display: none; }
-  /* Ten varieties do not fit across an upright phone, so they go in two rows. */
-  .hud .basket.docked.stacked { flex-wrap: wrap; justify-content: flex-start; gap: 7px; }
-  .hud .basket.docked.stacked button { flex: 0 0 calc(20% - 6px); height: 52px; }
+  .loose:not(.docked) .tiles > :nth-last-child(n + 6) { display: none; }
+  .hud .basket.docked { bottom: calc(10px + var(--b)); }
+  .docked .tiles { gap: 5px; }
+  /* A full page does not fit across an upright phone, so it goes in two rows. */
+  .docked.loose .tiles { display: grid; grid-template-columns: repeat(5, 1fr); min-height: 109px; align-content: start; }
+  .hud .docked.loose .tiles > * { width: auto; height: 52px; }
+  .hud .basket .turn { width: 30px; height: 109px; }
   .actions { bottom: calc(126px + var(--b)); }
   .leave { left: auto; right: calc(10px + var(--r)); top: calc(62px + var(--t)); }
-  .elsewhere { left: calc(158px + var(--l)); top: calc(10px + var(--t)); width: 120px; }
+  .won { top: calc(150px + var(--t)); max-width: calc(100vw - 24px); width: max-content; }
   .toast { bottom: calc(304px + var(--b)); width: max-content; }
   .docked ~ .toast { left: 50%; transform: translateX(-50%); top: calc(112px + var(--t)); width: max-content; }
-  .cards { grid-template-columns: 1fr 1fr; }
+  .goals, .offers { grid-template-columns: 1fr; }
 }

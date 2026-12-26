@@ -1,39 +1,38 @@
-// The game's screens over the store: progress, picking a section, the register, and the menu.
+// The game's screens over the store: the goal, the money, the register, the list of goals and the menu.
 import { useState } from 'react';
-import { COINS, SECTIONS, UPGRADES, type Upgrade } from './config.ts';
+import { GOALS, SHELVES, SURPRISES, UPGRADES, type Upgrade } from './config.ts';
 import type { Engine } from './engine.ts';
-import { allDone, canBuy, isDone, priceOf, shelvedIn, stockIn, type Progress } from './game.ts';
-import { slotsOf } from './sim/shelf.ts';
-import { Basket, sectionName } from './Sort.tsx';
+import { TRACKS, canBuy, placed, priceOf, statOf, valueOf, type Progress } from './game.ts';
+import { STORE_COUNT } from './sim/items.ts';
+import { Basket } from './Sort.tsx';
 import { PowerButton } from './Play.tsx';
 import { copyText } from './copy.ts';
-import { picture } from './view/wrappers.ts';
 
-const number = (n: number) => n.toLocaleString('en-US');
+const number = (n: number) => Math.floor(n).toLocaleString('en-US');
 
 export function Store({ engine }: { engine: Engine }) {
-  const { game, docked, choosing, finished, atRegister, shopping } = engine.state;
-  const { section } = game;
-  if (finished !== null) return <Finished engine={engine} section={finished} />;
-  if (choosing) return <Choose engine={engine} />;
-  const strays = engine.strays.length;
-  const at = docked ?? section;
+  const { game, docked, intro, goals, finished, won, chosen, atRegister, shopping } = engine.state;
+  if (intro) return <Intro engine={engine} />;
+  if (finished) return <Finished engine={engine} />;
+  if (goals) return <Goals engine={engine} />;
+  const next = GOALS.findIndex((_, goal) => goal < SURPRISES && !game.paid.includes(goal));
+  const floor = docked === null;
   return (
     <>
-      {docked === null && <div className="crosshair" aria-hidden />}
+      {floor && <div className="crosshair" aria-hidden />}
       <div className="status">
-        <button className="progress" onClick={engine.askSection}>
-          <b>{sectionName(at)}</b> {at !== null && `${shelvedIn(game, at)} of ${stockIn(at)}`}
-          {at !== null && <progress value={shelvedIn(game, at)} max={stockIn(at)} />}
+        <button className="progress" onClick={engine.showGoals}>
+          {next < 0 ? <b>Every goal done</b> : <Goal game={game} goal={next} />}
         </button>
-        <p className="coins"><b>{number(game.coins)}</b> coins</p>
+        <p className="money"><b>${number(game.money)}</b></p>
       </div>
-      {docked !== null && <button className="leave" onClick={() => engine.undock()}>Step back</button>}
-      {docked === null && !shopping && (
+      {won.length > 0 && <p className="won" role="status" key={won[0]}>{GOALS[won[0]][0]} <b>${GOALS[won[0]][3]}</b></p>}
+      {!floor && <button className="leave" onClick={() => engine.undock()}>Step back</button>}
+      {floor && !shopping && (
         <div className="actions">
-          {strays > 0 && <button onClick={engine.dropStrays}>Drop {strays} {strays === 1 ? 'stray' : 'strays'}</button>}
-          {atRegister && <button className="go" onClick={() => engine.shop(true)}>Spend coins</button>}
-          <PowerButton engine={engine} power="magnet" name="Magnet" hotkey="F" />
+          {engine.held > 0 && <button onClick={engine.discard}>{chosen === null ? 'Tip out' : 'Drop it'}</button>}
+          {atRegister && <button className="go" onClick={() => engine.shop(true)}>Spend money</button>}
+          {valueOf(game, 'magnet') > 0 && <PowerButton engine={engine} power="magnet" name="Magnet" hotkey="F" />}
         </div>
       )}
       {shopping ? <Shop engine={engine} /> : <Basket engine={engine} />}
@@ -41,37 +40,50 @@ export function Store({ engine }: { engine: Engine }) {
   );
 }
 
-function Cards({ engine }: { engine: Engine }) {
-  const { game } = engine.state;
+/** What it is, how far along it is, and what it pays. */
+function Goal({ game, goal }: { game: Progress; goal: number }) {
+  const [text, stat, count, reward] = GOALS[goal];
+  const done = game.paid.includes(goal);
+  const at = done ? count : Math.min(count, statOf(game, stat));
   return (
-    <div className="cards">
-      {SECTIONS.map(({ name, colour, kind }, section) => {
-        const done = isDone(game, section);
-        return (
-          <button key={kind} disabled={done} aria-pressed={game.section === section} onClick={() => engine.chooseSection(section)}>
-            <strong style={{ background: colour }}>{name}</strong>
-            <span className="samples">{slotsOf(section).slice(0, 3).map((v) => <img key={v} src={picture(v)} alt="" />)}</span>
-            <small>{done ? 'Done' : `${shelvedIn(game, section)} of ${stockIn(section)}`}</small>
-            <progress value={shelvedIn(game, section)} max={stockIn(section)} />
-          </button>
-        );
-      })}
-    </div>
+    <>
+      <span><b>{text}</b> <em>${reward}</em></span>
+      <small>{done ? 'Done' : `${number(at)} of ${number(count)}`}</small>
+      <progress value={at} max={count} />
+    </>
   );
 }
 
-function Choose({ engine }: { engine: Engine }) {
-  const fresh = engine.state.game.section === null;
+function Goals({ engine }: { engine: Engine }) {
+  const { game } = engine.state;
+  const known = GOALS.map((_, goal) => goal).filter((goal) => goal < SURPRISES || game.paid.includes(goal));
+  const done = known.filter((goal) => game.paid.includes(goal));
   return (
-    <section className="sheet" aria-label="Pick a section">
-      <h1>{fresh ? 'So, there was an earthquake' : 'Pick a section'}</h1>
+    <section className="sheet" aria-label="Goals">
+      <header>
+        <h1>Goals</h1>
+        <span>{number(placed(game))} of {number(STORE_COUNT)} pieces put away</span>
+        <button onClick={engine.carryOn}>Close</button>
+      </header>
+      <ul className="goals">
+        {[...known.filter((goal) => !done.includes(goal)), ...done.reverse()].map((goal) => (
+          <li key={goal} className={game.paid.includes(goal) ? 'done' : undefined}><Goal game={game} goal={goal} /></li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Intro({ engine }: { engine: Engine }) {
+  return (
+    <section className="sheet" aria-label="Start">
+      <h1>So, there was an earthquake</h1>
       <p>
-        {fresh
-          ? 'Everything is on the floor. Pick a section, find its candy, and put it back on its shelf. Bars are the gentlest place to start.'
-          : 'You can switch whenever you like. Nothing on a shelf is lost.'}
+        {number(STORE_COUNT)} pieces of candy are on the floor, and every label has fallen off the shelves. Pick things up. Take
+        them to a shelf. If you put the right thing on the right shelf, that slot is taken for good and gets its label back.
       </p>
-      <Cards engine={engine} />
-      {!fresh && <button onClick={engine.keepSection}>Back to the mess</button>}
+      <p>Nobody can remember what went where. Good luck.</p>
+      <button className="go" onClick={engine.carryOn}>Start picking up</button>
     </section>
   );
 }
@@ -82,19 +94,17 @@ const clock = (seconds: number) => {
   return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min ${Math.floor(seconds % 60)} s`;
 };
 
-function Finished({ engine, section }: { engine: Engine; section: number }) {
-  const { game } = engine.state;
-  const all = allDone(game);
+function Finished({ engine }: { engine: Engine }) {
+  const { seconds, tally } = engine.state.game;
   return (
-    <section className="sheet" aria-label="Section finished">
-      <h1>{all ? 'The store is back in order' : `The ${sectionName(section).toLowerCase()} are done`.replace('gum are', 'gum is')}</h1>
+    <section className="sheet" aria-label="Finished">
+      <h1>The store is back in order</h1>
       <p>
-        {all
-          ? `Every last piece, in ${clock(game.seconds)}, with ${number(game.wrong)} tried in the wrong slot.`
-          : `${stockIn(section)} pieces, and ${COINS.section} coins for finishing. ${clock(game.seconds)} so far. What next?`}
+        {number(STORE_COUNT)} pieces on {SHELVES.length} shelves in {clock(seconds)}. You walked {number(tally.walked)} metres and
+        were wrong {number(tally.wrong)} times.
       </p>
-      {all ? <button className="go" onClick={engine.startOver}>Wreck it again</button> : <Cards engine={engine} />}
-      {all && <button onClick={engine.keepSection}>Admire it</button>}
+      <button className="go" onClick={engine.startOver}>Wreck it again</button>
+      <button onClick={engine.carryOn}>Admire it</button>
     </section>
   );
 }
@@ -102,29 +112,32 @@ function Finished({ engine, section }: { engine: Engine; section: number }) {
 function Shop({ engine }: { engine: Engine }) {
   const { game } = engine.state;
   return (
-    <section className="shop" aria-label="Register">
+    <section className="sheet" aria-label="Register">
       <header>
-        <h2>Register</h2>
-        <span><b>{number(game.coins)}</b> coins</span>
+        <h1>Register</h1>
+        <p className="money"><b>${number(game.money)}</b></p>
         <button onClick={() => engine.shop(false)}>Close</button>
       </header>
-      {(Object.keys(UPGRADES) as Upgrade[]).map((u) => <Offer key={u} game={game} upgrade={u} onBuy={() => engine.buy(u)} />)}
+      <div className="offers">
+        {TRACKS.map((u) => <Offer key={u} game={game} upgrade={u} onBuy={() => engine.buy(u)} />)}
+      </div>
     </section>
   );
 }
 
 function Offer({ game, upgrade, onBuy }: { game: Progress; upgrade: Upgrade; onBuy: () => void }) {
-  const { name, what, unit, values } = UPGRADES[upgrade];
+  const { name, what, unit, values, prices } = UPGRADES[upgrade];
   const level = game.levels[upgrade];
   const price = priceOf(game, upgrade);
-  const show = (n: number) => (n ? `${n} ${unit}` : 'off');
+  const show = (at: number) => (Array.isArray(unit) ? unit[at] : values[at] ? `${values[at]} ${unit}` : 'none');
   return (
     <div className="offer">
       <div>
         <strong>{name}</strong> <small>{what}</small>
-        <span>{price === null ? show(values[level]) : `${show(values[level])} to ${show(values[level + 1])}`}</span>
+        <span>{price === null ? show(level) : `${show(level)} → ${show(level + 1)}`}</span>
+        <i aria-label={`Level ${level} of ${prices.length}`}>{prices.map((_, n) => <u key={n} className={n < level ? 'on' : undefined} />)}</i>
       </div>
-      <button className="go" disabled={!canBuy(game, upgrade)} onClick={onBuy}>{price === null ? 'All bought' : `${price} coins`}</button>
+      <button className="go" disabled={!canBuy(game, upgrade)} onClick={onBuy}>{price === null ? 'Got it all' : `$${price}`}</button>
     </div>
   );
 }

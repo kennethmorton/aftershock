@@ -72,7 +72,14 @@ export const sounds = {
   },
   lift: () => knock(1900, 0.35),
   row: () => [5, 7, 9].forEach((n, i) => tone(note(n), note(n), 0.4, 0.13, 'triangle', 0.06 + i * 0.075)),
-  section: () => [5, 7, 8, 10, 8, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.6, 0.14, 'triangle', 0.1 + i * 0.1)),
+  /** A latch, then something pleased with itself. */
+  claim: () => {
+    knock(1500, 0.7);
+    knock(2300, 0.6, 0.06);
+    [5, 9].forEach((n, i) => tone(note(n), note(n), 0.28, 0.12, 'triangle', 0.08 + i * 0.08));
+  },
+  goal: () => [7, 9, 12].forEach((n, i) => tone(note(n), note(n), 0.35, 0.1, 'triangle', 0.18 + i * 0.09)),
+  shelf: () => [5, 7, 8, 10, 8, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.6, 0.14, 'triangle', 0.1 + i * 0.1)),
   slot: () => [5, 7, 8, 10, 12].forEach((n, i) => tone(note(n), note(n), 0.55, 0.14, 'triangle', 0.06 + i * 0.085)),
   finished: () => [0, 2, 3, 5, 7, 8, 10, 10, 12, 15].forEach((n, i) => tone(note(n), note(n), 0.7, 0.14, 'triangle', 0.3 + i * 0.12)),
   wrong() {

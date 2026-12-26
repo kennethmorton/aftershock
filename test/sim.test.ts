@@ -13,7 +13,7 @@ test('every load is the full mix', () => {
   for (const count of COUNTS) {
     const varieties = varietiesFor(count);
     assert.equal(varieties.length, count);
-    assert.equal(new Set(varieties).size, VARIETIES.length);
+    assert.equal(new Set(varieties).size, VARIETIES.filter((v) => v.kind.weight).length);
     const total = KINDS.reduce((sum, k) => sum + k.weight, 0);
     for (const kind of KINDS) {
       const n = varieties.filter((v) => VARIETIES[v].kind === kind).length;

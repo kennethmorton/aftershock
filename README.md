@@ -1,32 +1,44 @@
 # Aftershock
 
-An earthquake has wrecked a candy store and you put it back in order, one section at a
-time. A 3D browser game for phones and computers with thousands of real physics objects.
+An earthquake has wrecked a candy store and you put it back in order. A 3D browser game for phones and computers with thousands of real physics objects.
 
-`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is
-**milestone 3, the whole store**: 2,576 packaged pieces in 36 varieties, four sections with a
-shelf each, coins, three upgrades and saving. The loose candy, the jars and the other powers
-come later.
+`docs/DESIGN.md` is the brief, built in milestones, risky parts first. This is **milestone 3,
+changed after the first playtests**: 2,920 packaged pieces in 84 varieties of seven kinds, 18
+shelves in a store with aisles and corners, money, 61 goals, seven upgrades and saving. The loose
+candy, the jars and the other powers come later.
 
 Milestone 1, the stress test, is still in the menu. Its question is still open: **the store's
 object budget is a guess until somebody runs the benchmark on a real phone.** With dormant zones on it
-peaks near 800 bodies, under the budget of 1,000, but wading straight through heaps can wake 200 to
-350 pieces at once, over the budget of 150. If a phone struggles, `WRECK`, `DORMANT`
-and the sizes in `SECTIONS` are what to turn down.
+peaks near 800 bodies, under the budget of 1,000, but wading straight through heaps can wake 150 to
+300 pieces at once, over the budget of 150. If a phone struggles, `WRECK`, `DORMANT` and `STACK`
+are what to turn down.
 
-## Playing it
+## How it plays
+
+**The game gives nothing away.** Shelves start blank. Nobody is told which shelf takes what, or
+that there is such a thing as a wrong shelf. A piece can be tried in any slot:
+
+- The wrong kind for that shelf bounces back.
+- The first right piece in a blank slot *claims* it. The slot gets its label, the shelf gets its
+  sign, and from then on it takes only that variety. That variety goes nowhere else.
+- There are exactly as many slots for a kind as it has varieties, so nobody can paint themselves
+  into a corner by choosing one blank slot over another.
+
+Goals pay once each. The first one not done is always on screen, and the last three in `GOALS` stay
+secret until they happen. Conveniences are bought: stacking the basket, showing only what fits the
+shelf, outlining more of the same, being pointed to the right shelf, and the magnet.
 
 | | Phone | Computer |
 |---|---|---|
 | Walk and look | left thumb, right thumb | WASD, mouse |
-| Pick up | tap a piece. Ones from your section win a close call | click |
-| Magnet | the button. Grabs whatever is nearest, wanted or not | F |
-| Drop what you did not want | Drop strays | Q |
-| Sort | walk up to a shelf with something for it in the basket | the same |
-| Place | drag a piece to its slot, or tap it and then the slot | the same, with the mouse |
-| Leave the shelf | place everything, or Step back | the same, or S |
-| Spend coins | walk up to the register | the same, then E |
-| Change section | tap the progress box, top left | the same |
+| Pick up | tap a piece | click |
+| Sort | walk into a shelf with something in the basket | the same |
+| Place | drag a piece to a slot, or tap it and then the slot | the same, with the mouse |
+| Leave the shelf | empty the basket, or Step back | the same, or S |
+| Tip the basket out | Tip out. With a piece tapped, Drop it | Q |
+| Spend money | walk up to the register | the same, then E |
+| See the goals | tap the goal, top left | the same, or G |
+| Magnet, once bought | the button | F |
 
 The camera looks down by itself at a heap you walk up to, until you drag the view up or down.
 It leaves a captured mouse alone. The shelves work in portrait as well as landscape.
@@ -39,13 +51,15 @@ a computer), or tip the whole basket out (Q). **Reveal**, **Magnet**, **Summon**
 
 The game saves after every trip to a shelf, after spending, and when the page is put away. It
 goes in local storage and not IndexedDB, which the brief asked for, because it has to be written
-before a phone finishes closing the page. A save is about 50 KB and has every piece where it lay.
+before a phone finishes closing the page. A save is about 60 KB and has every piece where it lay.
 
-A save code is under 500 characters. It has the coins, the upgrades and what is on the shelves,
-but not where the rest was lying, so that goes back to where the earthquake left it.
+A save code is about 700 characters. It has the money, the upgrades, the goals, which slot is whose
+and what is on the shelves, but not where the rest was lying, so that goes back to where the
+earthquake left it.
 
-Both name pieces by number. **Changing the stock or its order (`SECTIONS`, `KINDS`,
-`varietiesFor`) breaks every saved game,** so bump `VERSION` and `PREFIX` in `src/game.ts`.
+Both name pieces, slots and goals by number. **Changing the stock, the shelves or their order
+(`SHELVES`, `STACK`, `KINDS`, `varietiesFor`) breaks every saved game,** so bump `VERSION` and
+`PREFIX` in `src/game.ts`. New goals are safe at the end of `GOALS` and nowhere else.
 
 ## Running it
 
@@ -97,17 +111,18 @@ Workers scripts on the account and Workers routes and DNS on the kennymorton.com
 | `src/sim/worker.ts` | Runs it at a fixed 60 Hz off the main thread and posts back only what moved. |
 | `src/sim/items.ts`, `stock.ts` | What the candy is, in the full store's proportions, and where it hangs before it falls. |
 | `src/sim/hands.ts` | Grabbing, putting down, shelving, and the powers that move things. |
-| `src/game.ts` | Coins, prices, what counts as finished, saves and save codes. |
+| `src/sim/sight.ts` | What the furniture gets in the way of. |
+| `src/game.ts` | Claims, money, goals, prices, saves and save codes. |
 | `src/sim/shelf.ts` | Where every piece on the shelves goes, and which slot a point belongs to. |
 | `src/view/playback.ts` | Blends physics steps into smooth frames, a step and a half behind the worker. |
 | `src/view/camera.ts` | The sorting view, the swing into it, and the automatic look down. |
-| `src/view/shelf.ts` | Draws the furniture, the labels and the piece on the end of your finger. |
+| `src/view/shelf.ts` | Draws the furniture, the labels, the homing arrow and the piece on the end of your finger. |
 | `src/view/wrappers.ts` | What is printed on every variety. |
-| `src/view/scene.ts` | Drawing. One InstancedMesh per variety, 46 of them. |
+| `src/view/scene.ts` | Drawing. One InstancedMesh per kind, with every wrapper of it in one layered texture. |
 | `src/view/controls.ts` | Floating joystick, drag to look, WASD and mouse. |
 | `src/view/pick.ts` | Works out which item a tap meant. |
 | `src/engine.ts` | Ties those together. The benchmark and the soak. |
-| `src/Store.tsx` | The game's screens: progress, picking a section, the register, the menu. |
+| `src/Store.tsx` | The game's screens: the goal, the register, the list of goals, the menu. |
 | `src/Sort.tsx` | The basket, and dragging out of it. |
 | `src/Play.tsx` | The stress test's basket, target and power buttons. |
 | `src/App.tsx` | The readout, the panel, the results table. |
@@ -134,7 +149,14 @@ All of these were learned the slow way, against Rapier 0.21.
   not in physics at all, and those hang in the air where they were. `stir()` brings them back.
 - **Wrappers and labels are painted once,** so the font has to be loaded before the first store
   is. The engine waits for it, but not for long.
-- **A shelf has its own directions,** x along it and z out of its front, and two of them are on side
-  walls. `toWorld()` and `toLocal()` are the only way across.
+- **A shelf has its own directions,** x along it and z out of its front, and they face all four ways. `toWorld()` and `toLocal()` are the only way across.
 - **A piece being dragged is a stand-in** drawn by the page. The real one is with the worker, and
   the stand-in only goes once the real one has turned up in the same place.
+- **The candy does not know about walls.** Anything that reaches for it, or puts it down, has to ask
+  `sight.ts` what is in the way, or it works through a wall.
+- **At a shelf the camera often stands inside the shelf across the aisle.** The near plane is what
+  hides that, and a test holds every shelf to it.
+- **Everything is in one draw call per kind,** and which wrapper a piece has is a number on the
+  instance. A shader that draws a mesh again, like the nose, has to check that number itself.
+- **A slot is claimed when a piece sets off, not when it lands,** by the page and the worker both.
+  Otherwise a second quick piece can claim another slot for the same variety.

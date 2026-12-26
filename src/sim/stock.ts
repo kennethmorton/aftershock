@@ -1,7 +1,7 @@
 // Where everything is lying. An item is seven floats: x y z, then a quaternion x y z w.
-import { HEAP, REGISTER, SECTIONS, STORE, WRECK, type Layout } from '../config.ts';
+import { HEAP, REGISTER, SHELVES, STORE, WRECK, type Layout } from '../config.ts';
 import { rng } from './items.ts';
-import { toLocal } from './shelf.ts';
+import { toLocal, widthOf } from './shelf.ts';
 
 export const STRIDE = 7;
 
@@ -60,9 +60,9 @@ function clear(x: number, z: number, r: number): boolean {
   if (Math.abs(x) > halfX - r || Math.abs(z) > halfZ - r || Math.hypot(x - start.x, z - start.z) < r + 0.4) return false;
   if (Math.abs(x - REGISTER.x) < REGISTER.halfX + r && z > REGISTER.z - REGISTER.halfZ - 0.9 - r) return false;
   if (fixtures.some((f) => Math.hypot(Math.max(0, Math.abs(x - f.x) - f.halfX), Math.max(0, Math.abs(z - f.z) - f.halfZ)) < r)) return false;
-  return !SECTIONS.some((s) => {
+  return !SHELVES.some((s) => {
     const [across, out] = toLocal(s, x, z);
-    return Math.abs(across) < 0.9 + r && out < 0.9 + r;
+    return Math.abs(across) < widthOf(s) / 2 + 0.1 + r && out > -0.5 && out < 0.8 + r;
   });
 }
 
@@ -71,10 +71,10 @@ function hangStore(count: number): Float32Array {
   const random = rng(count * 31 + 3);
   const out = new Float32Array(count * STRIDE);
   const places: [number, number][] = [];
-  for (let x = -7.8; x <= 8; x += WRECK.spacing) {
-    for (let z = -4.9; z <= 5.2; z += WRECK.spacing) {
+  for (let x = -STORE.halfX + 0.9; x < STORE.halfX; x += WRECK.spacing) {
+    for (let z = -STORE.halfZ + 0.9; z < STORE.halfZ; z += WRECK.spacing) {
       const at: [number, number] = [x + (random() - 0.5) * 0.4, z + (random() - 0.5) * 0.4];
-      if (clear(...at, 0.62)) places.push(at);
+      if (clear(...at, 0.5)) places.push(at);
     }
   }
   if (places.length < WRECK.heaps) throw new Error(`Only ${places.length} heaps fit in the store`);

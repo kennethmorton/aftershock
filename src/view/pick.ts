@@ -1,5 +1,7 @@
 // Works out what a tap landed on. Plain geometry over the item positions, no scene graph.
 import { VARIETIES, extents } from '../sim/items.ts';
+import type { Fixture } from '../config.ts';
+import { furnitureAt } from '../sim/sight.ts';
 import { STRIDE } from '../sim/stock.ts';
 
 export type Vec = [number, number, number];
@@ -51,19 +53,17 @@ export function cast(poses: Float32Array, varieties: Uint8Array, from: Vec, dir:
 
 /**
  * The item a tap meant: the one under it, or else the nearest on screen within `slack`, which is how
- * far off a tap may be as a tangent. Something buried is never picked over what is lying on it.
- *
- * With `wanted`, a piece the player is after beats one they are not, even if the tap was a little off.
+ * far off a tap may be as a tangent. Something buried is never picked over what is lying on it, and
+ * nothing is picked through the furniture.
  */
 export function pick(
-  poses: Float32Array, varieties: Uint8Array, from: Vec, dir: Vec, reach: number, slack: number,
-  wanted?: (variety: number) => boolean,
+  poses: Float32Array, varieties: Uint8Array, from: Vec, dir: Vec, reach: number, slack: number, fixtures: Fixture[] = [],
 ): number {
-  const direct = cast(poses, varieties, from, dir, reach).item;
-  if (direct >= 0 && (!wanted || wanted(varieties[direct]))) return direct;
+  const first = (d: Vec) => cast(poses, varieties, from, d, Math.min(reach, furnitureAt(fixtures, from, d))).item;
+  const direct = first(dir);
+  if (direct >= 0) return direct;
   const close: { item: number; off: number }[] = [];
   for (let i = 0; i < varieties.length; i++) {
-    if (wanted && !wanted(varieties[i])) continue;
     const o = i * STRIDE;
     const x = poses[o] - from[0], y = poses[o + 1] - from[1], z = poses[o + 2] - from[2];
     const along = x * dir[0] + y * dir[1] + z * dir[2];
@@ -76,8 +76,8 @@ export function pick(
     const o = item * STRIDE;
     const to: Vec = [poses[o] - from[0], poses[o + 1] - from[1], poses[o + 2] - from[2]];
     const length = Math.hypot(...to);
-    const seen = cast(poses, varieties, from, [to[0] / length, to[1] / length, to[2] / length], reach).item;
-    if (seen >= 0 && (!wanted || wanted(varieties[seen]))) return seen;
+    const seen = first([to[0] / length, to[1] / length, to[2] / length]);
+    if (seen >= 0) return seen;
   }
-  return direct;
+  return -1;
 }

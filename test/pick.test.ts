@@ -44,13 +44,18 @@ test('a turned item is hit where it really is', () => {
   assert.equal(cast(poses, Uint8Array.of(bar), along, down, 3).item, -1);
 });
 
-test('a piece the player is after beats the one next to it', () => {
-  const poses = lay([0, 0.02, 0], [0.06, 0.02, 0], [0.3, 0.02, 0]);
-  const wanted = (v: number) => v === sphere;
-  assert.equal(pick(poses, Uint8Array.of(bar, sphere, sphere), eye, down, 3, 0.05, wanted), 1);
-  // With none about, the tap means what it hit.
-  assert.equal(pick(poses, Uint8Array.of(bar, bar, sphere), eye, down, 3, 0.05, wanted), 0);
-  // One buried under something else is not there to be had.
-  const buried = lay([0, 0.08, 0], [0, 0.02, 0]);
-  assert.equal(pick(buried, Uint8Array.of(bar, sphere), eye, down, 3, 0.05, wanted), 0);
+test('one buried under something else is not there to be had', () => {
+  assert.equal(pick(lay([0, 0.08, 0], [0, 0.02, 0]), Uint8Array.of(bar, sphere), eye, down, 3, 0.05), 0);
+});
+
+test('nothing is picked through a wall, dead on or nearly', () => {
+  const wall = { x: 0, z: -1, halfX: 2, halfZ: 0.07, height: 3 };
+  const poses = lay([0, 0.02, -2]);
+  const to: Vec = [0, -1.58, -2];
+  const length = Math.hypot(...to);
+  for (const off of [0, 0.03]) {
+    const dir: Vec = [off, to[1] / length, to[2] / length];
+    assert.equal(pick(poses, Uint8Array.of(bar), eye, dir, 4, 0.1), 0);
+    assert.equal(pick(poses, Uint8Array.of(bar), eye, dir, 4, 0.1, [wall]), -1);
+  }
 });

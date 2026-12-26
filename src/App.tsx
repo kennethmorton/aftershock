@@ -40,7 +40,7 @@ function Hud({ engine }: { engine: Engine }) {
   const [stats, setStats] = useState(false);
   const { job, load, readout: r } = state;
   const { playing } = engine;
-  const walking = playing && state.docked === null && !state.choosing && state.finished === null && !state.shopping && !state.loading;
+  const walking = playing && state.docked === null && !state.intro && !state.goals && !state.finished && !state.shopping && !state.loading;
 
   // The table opens by itself when a run ends with something in it.
   const wasRunning = useRef(false);
@@ -139,7 +139,7 @@ function Hud({ engine }: { engine: Engine }) {
         <button className="toast notice" onClick={() => engine.dismissNotice()}>{state.notice}</button>
       )}
       {!isPhone && walking && (
-        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. F is the magnet, Q drops strays, E spends coins at the register.</p>
+        <p className="hint keys">Click to look around, Esc for the mouse. WASD walks. Click picks up. Walk into a shelf to sort. Q tips the basket out, G shows goals, E spends money at the register{state.game.levels.magnet ? ', F is the magnet' : ''}.</p>
       )}
       {!isPhone && !playing && !job && !showResults && (
         <p className="hint keys">

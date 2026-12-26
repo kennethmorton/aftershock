@@ -3,7 +3,7 @@ import { PHYSICS, roomFor } from '../config.ts';
 import { readBake } from './bakes.ts';
 import { Hands } from './hands.ts';
 import { varietiesFor } from './items.ts';
-import { MOVED_STRIDE, type FromWorker, type Load, type ToWorker } from './protocol.ts';
+import { MOVED_STRIDE, type FromWorker, type Load, type ToWorker, type Tuning } from './protocol.ts';
 import { STRIDE, bakeName } from './stock.ts';
 import { StoreWorld, initPhysics } from './world.ts';
 
@@ -35,6 +35,12 @@ async function bake(load: Load): Promise<Float32Array> {
   return transforms;
 }
 
+function tune({ speed, capacity, reach, pull }: Tuning) {
+  if (!world || !hands) return;
+  world.speed = speed;
+  Object.assign(hands, { capacity, reach, pull });
+}
+
 async function load(message: Extract<ToWorker, { type: 'load' }>) {
   run = message.run;
   clearTimeout(timer);
@@ -51,9 +57,8 @@ async function load(message: Extract<ToWorker, { type: 'load' }>) {
       away: restore && ((i) => restore.where[i] !== 0),
     });
     hands = new Hands(world, varieties);
-    if (restore) hands.restore(restore.where);
-    world.speed = message.speed;
-    hands.capacity = message.capacity;
+    if (restore) hands.restore(restore.where, restore.claims);
+    tune(message.tuning);
     if (loose) {
       for (let n = 0; n < SETTLE_STEPS && (n < 5 || world.stats.awake); n++) world.step();
       world.dormant = message.dormant;
@@ -128,8 +133,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       world?.startWalk();
       break;
     case 'tune':
-      if (world) world.speed = data.speed;
-      if (hands) hands.capacity = data.capacity;
+      tune(data.tuning);
       break;
     case 'grab':
       hands?.grab(data.item);
@@ -141,7 +145,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       hands?.tip(data.x, data.z, data.only);
       break;
     case 'shelve':
-      hands?.shelve(data.item, data.from);
+      hands?.shelve(data.item, data.slot, data.from);
       break;
     case 'power': {
       if (!hands) break;

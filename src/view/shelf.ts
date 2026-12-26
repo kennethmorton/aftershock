@@ -1,12 +1,12 @@
 // Draws the furniture, a shelf's labels and lights, and the piece on the end of the player's finger.
 import {
-  BoxGeometry, Color, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, PlaneGeometry,
-  Quaternion, Vector3, type BufferGeometry, type CanvasTexture, type Material,
+  BoxGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial,
+  PlaneGeometry, Quaternion, Shape, ShapeGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type CanvasTexture, type Material,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { SECTIONS, SHELF, type Fixture, type Section } from '../config.ts';
-import { stockOf, varietyName } from '../sim/items.ts';
-import { slotPlace, slotWidth, slotsOf } from '../sim/shelf.ts';
+import { SHELF, SHELVES, type Room } from '../config.ts';
+import { KINDS, stockOf, varietyName } from '../sim/items.ts';
+import { SLOTS, slotsOf, widthOf } from '../sim/shelf.ts';
 import { paint } from './paint.ts';
 import type { Vec } from './pick.ts';
 import { drawing } from './wrappers.ts';
@@ -15,17 +15,19 @@ const INK = '#3b1f2b';
 const CREAM = '#fff6ea';
 const WOOD = '#cfa98a';
 const PALE = '#ead5bf';
+const LINING = '#fff1d6';
+const MINT = '#bfdfd2';
 
 type Slab = [w: number, h: number, d: number, x: number, y: number, z: number, colour: string];
-/** Any number of plain boxes as one mesh, so they cost one draw call between them. */
-function slabs(list: Slab[]): Mesh {
+/** Any number of plain boxes as one shape, so they cost one draw call between them. */
+function slabs(list: Slab[]): BufferGeometry {
   const parts = list.map(([w, h, d, x, y, z, colour]) => {
     const box = new BoxGeometry(w, h, d).translate(x, y, z);
     const { r, g, b } = new Color(colour);
     box.setAttribute('color', new Float32BufferAttribute(Array.from({ length: box.attributes.position.count }, () => [r, g, b]).flat(), 3));
     return box;
   });
-  return new Mesh(mergeGeometries(parts), new MeshLambertMaterial({ vertexColors: true }));
+  return mergeGeometries(parts);
 }
 
 /** A painted board with a word on it. */
@@ -45,36 +47,11 @@ export function sign(text: string, colour: string, width: number, height: number
   }));
 }
 
-/** Everything that is not a shelf: low counters, and the register, which comes first. */
-export function counters(fixtures: Fixture[]): Mesh {
-  return slabs(fixtures.flatMap((f, i): Slab[] => [
-    [f.halfX * 2, f.height - 0.05, f.halfZ * 2, f.x, (f.height - 0.05) / 2, f.z, i ? PALE : '#c22f4b'],
-    [f.halfX * 2 + 0.06, 0.05, f.halfZ * 2 + 0.06, f.x, f.height - 0.025, f.z, i ? WOOD : CREAM],
-    ...(i ? [] : [
-      [0.42, 0.2, 0.34, f.x + 0.35, f.height + 0.1, f.z, '#4b6a74'],
-      [0.36, 0.16, 0.05, f.x + 0.35, f.height + 0.28, f.z + 0.08, '#35505a'],
-    ] as Slab[]),
-  ]));
-}
-
-/** Pixels of a label. All of a shelf's labels share one picture. */
-const LABEL = { w: 256, h: 80 };
-
-export class ShelfView {
-  /** In the shelf's own directions: x along it, z out of its front. */
-  readonly group = new Group();
-  private labels: CanvasTexture;
-  private lights = new Map<number, Mesh<PlaneGeometry, MeshBasicMaterial>>();
-  private back: MeshBasicMaterial;
-  private mat: MeshBasicMaterial;
-  private hovered = -1;
-  private section: Section;
-
-  constructor(section: number) {
-    const s = (this.section = SECTIONS[section]);
-    this.group.position.set(s.x, 0, s.z);
-    this.group.rotation.y = s.yaw;
-    const { width, depth, height, boards: [top, bottom] } = SHELF;
+/** Everything that stands on the floor: the shelves, the register, the inside walls and the counters. */
+export function furniture({ fixtures, wallHeight }: Room): Mesh {
+  const all: BufferGeometry[] = SHELVES.map((s) => {
+    const { depth, height, boards: [top, bottom] } = SHELF;
+    const width = widthOf(s);
     const middle = -depth / 2;
     const roof = top + 0.36;
     const list: Slab[] = [
@@ -85,28 +62,59 @@ export class ShelfView {
       [0.05, roof - bottom, depth, width / 2 + 0.025, (roof + bottom) / 2, middle, WOOD],
       [width, 0.004, depth - 0.02, 0, bottom + 0.001, middle, PALE],
       [width, 0.004, depth - 0.02, 0, top + 0.001, middle, PALE],
+      [width, roof - bottom, 0.02, 0, (roof + bottom) / 2, -depth + 0.01, LINING],
     ];
     for (let column = 1; column < s.columns; column++) {
-      const x = -width / 2 + column * slotWidth(s);
-      for (const board of [top, bottom]) list.push([0.006, 0.3, depth - 0.03, x, board + 0.15, middle, PALE]);
+      for (const board of [top, bottom]) list.push([0.006, 0.3, depth - 0.03, -width / 2 + column * SHELF.slotWidth, board + 0.15, middle, PALE]);
     }
-    this.back = new MeshBasicMaterial();
-    const back = new Mesh(new PlaneGeometry(width, roof - bottom), this.back);
-    back.position.set(0, (roof + bottom) / 2, -depth + 0.02);
-    const title = sign(s.name, s.colour, 1.1, 0.34);
-    title.position.set(0, (height + roof) / 2, 0.004);
-    this.mat = new MeshBasicMaterial({ color: s.colour, transparent: true, depthWrite: false });
-    const mat = new Mesh(new PlaneGeometry(width, SHELF.dockDistance), this.mat);
-    mat.rotation.x = -Math.PI / 2;
-    mat.position.set(0, 0.006, SHELF.dockDistance / 2);
-    this.group.add(slabs(list), back, title, mat);
+    return slabs(list).rotateY(s.yaw).translate(s.x, 0, s.z);
+  });
+  all.push(slabs(fixtures.slice(SHELVES.length).flatMap((f, i): Slab[] => {
+    const box = (grow: number, bottom: number, top: number, colour: string): Slab =>
+      [(f.halfX + grow) * 2, top - bottom, (f.halfZ + grow) * 2, f.x, (top + bottom) / 2, f.z, colour];
+    if (f.height === wallHeight) return [box(0, 0, wallHeight, MINT), box(0.015, 0, 0.18, '#7d4a3c'), box(0.015, wallHeight - 0.45, wallHeight, '#d8485f')];
+    if (i) return [box(0, 0, f.height - 0.05, PALE), box(0.03, f.height - 0.05, f.height, WOOD)];
+    return [
+      box(0, 0, f.height - 0.05, '#c22f4b'), box(0.03, f.height - 0.05, f.height, CREAM),
+      [0.42, 0.2, 0.34, f.x + 0.35, f.height + 0.1, f.z, '#4b6a74'],
+      [0.36, 0.16, 0.05, f.x + 0.35, f.height + 0.28, f.z + 0.08, '#35505a'],
+    ];
+  })));
+  return new Mesh(mergeGeometries(all), new MeshLambertMaterial({ vertexColors: true }));
+}
+
+/** Pixels of a label. All of a shelf's labels share one picture. */
+const LABEL = { w: 256, h: 80 };
+
+/** The parts of a shelf that change. They start blank, and fill in as the player works it out. */
+export class ShelfView {
+  /** In the shelf's own directions: x along it, z out of its front. */
+  readonly group = new Group();
+  private labels: CanvasTexture;
+  private lights = new Map<number, Mesh<PlaneGeometry, MeshBasicMaterial>>();
+  private title: Mesh;
+  private hovered = -1;
+  /** Slots glowing because the piece in hand goes there. */
+  private wanted: number[] = [];
+  private slots: number[];
+  private columns: number;
+
+  constructor(shelf: number) {
+    const s = SHELVES[shelf];
+    const kind = KINDS.find((k) => k.id === s.kind)!;
+    this.slots = slotsOf(shelf);
+    this.columns = s.columns;
+    this.group.position.set(s.x, 0, s.z);
+    this.group.rotation.y = s.yaw;
+    this.title = sign(kind.name, kind.colour, widthOf(s), 0.3);
+    this.title.position.set(0, (SHELF.height + SHELF.boards[0] + 0.36) / 2, 0.004);
+    this.title.visible = false;
+    this.group.add(this.title);
 
     this.labels = paint(LABEL.w * s.columns, LABEL.h * 2, () => {});
-    const slots = slotsOf(section);
-    const wide = Math.min(0.32, slotWidth(s) - 0.02);
-    const plates = slots.map((v, i) => {
-      const { x, board } = slotPlace(v);
-      const plate = new PlaneGeometry(wide, 0.09).translate(x, board - 0.05, 0.004);
+    const plates = this.slots.map((slot, i) => {
+      const { x, board } = SLOTS[slot];
+      const plate = new PlaneGeometry(SHELF.slotWidth - 0.02, 0.09).translate(x, board - 0.05, 0.004);
       const uv = plate.attributes.uv;
       for (let k = 0; k < uv.count; k++) {
         uv.setXY(k, ((i % s.columns) + uv.getX(k)) / s.columns, (uv.getY(k) + (i < s.columns ? 1 : 0)) / 2);
@@ -114,84 +122,139 @@ export class ShelfView {
       return plate;
     });
     this.group.add(new Mesh(mergeGeometries(plates), new MeshBasicMaterial({ map: this.labels })));
-    for (const v of slots) {
-      const { x, board } = slotPlace(v);
+    for (const slot of this.slots) {
+      const { x, board } = SLOTS[slot];
       const light = new Mesh(
-        new PlaneGeometry(slotWidth(s) - 0.01, 0.35),
+        new PlaneGeometry(SHELF.slotWidth - 0.01, 0.35),
         new MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
       );
       light.position.set(x, board + 0.175, 0.006);
       light.visible = false;
       this.group.add(light);
-      this.lights.set(v, light);
-      this.label(v, 0);
+      this.lights.set(slot, light);
+      this.label(slot, -1, 0);
     }
-    this.lit(false);
   }
 
-  /** The section being worked on has its lights on. */
-  lit(on: boolean) {
-    this.back.color.set(on ? '#fff1d6' : '#b99f92');
-    this.mat.opacity = on ? 0.34 : 0.1;
+  /** Puts the name of the shelf up. */
+  open(on: boolean) {
+    this.title.visible = on;
   }
 
-  label(variety: number, count: number) {
-    const i = slotsOf(SECTIONS.indexOf(this.section)).indexOf(variety);
+  /** Writes a slot's label. A blank one says nothing at all. */
+  label(slot: number, variety: number, count: number) {
+    const i = this.slots.indexOf(slot);
     const g = (this.labels.image as HTMLCanvasElement).getContext('2d')!;
-    const stock = stockOf(variety);
-    const full = count >= stock;
     const { w, h } = LABEL;
     g.save();
-    g.translate((i % this.section.columns) * w, i < this.section.columns ? 0 : h);
+    g.translate((i % this.columns) * w, i < this.columns ? 0 : h);
     g.beginPath();
     g.rect(0, 0, w, h);
     g.clip();
-    g.fillStyle = full ? '#17685f' : CREAM;
+    const stock = variety < 0 ? 1 : stockOf(variety);
+    const full = count >= stock;
+    g.fillStyle = full ? '#17685f' : variety < 0 ? '#e6d6c2' : CREAM;
     g.fillRect(0, 0, w, h);
-    const image = drawing(variety);
-    const scale = Math.min(66 / image.width, 48 / image.height);
-    g.drawImage(image, 41 - (image.width * scale) / 2, 33 - (image.height * scale) / 2, image.width * scale, image.height * scale);
-    g.fillStyle = full ? CREAM : INK;
-    g.textBaseline = 'middle';
-    g.textAlign = 'left';
-    g.font = "700 40px 'Barlow Condensed', sans-serif";
-    g.fillText(varietyName(variety), 82, 34, 122);
-    g.font = "500 32px 'Barlow Condensed', sans-serif";
-    g.textAlign = 'right';
-    g.fillText(full ? 'Full' : String(count), 248, 35, 40);
-    g.globalAlpha = 0.25;
-    g.fillRect(10, 65, 236, 7);
-    g.globalAlpha = 1;
-    g.fillRect(10, 65, (236 * count) / stock, 7);
+    if (variety >= 0) {
+      const image = drawing(variety);
+      const scale = Math.min(66 / image.width, 48 / image.height);
+      g.drawImage(image, 41 - (image.width * scale) / 2, 33 - (image.height * scale) / 2, image.width * scale, image.height * scale);
+      g.fillStyle = full ? CREAM : INK;
+      g.textBaseline = 'middle';
+      g.textAlign = 'left';
+      g.font = "700 40px 'Barlow Condensed', sans-serif";
+      g.fillText(varietyName(variety), 82, 34, 122);
+      g.font = "500 32px 'Barlow Condensed', sans-serif";
+      g.textAlign = 'right';
+      g.fillText(full ? 'Full' : String(count), 248, 35, 40);
+      g.globalAlpha = 0.25;
+      g.fillRect(10, 65, 236, 7);
+      g.globalAlpha = 1;
+      g.fillRect(10, 65, (236 * count) / stock, 7);
+    }
     g.restore();
     this.labels.needsUpdate = true;
   }
 
   /** Lights a slot up for a moment. */
-  flash(variety: number, colour: string, strength: number) {
-    const material = this.lights.get(variety)?.material;
+  flash(slot: number, colour: string, strength: number) {
+    const material = this.lights.get(slot)?.material;
     if (!material) return;
     material.color.set(colour);
     material.opacity = strength;
   }
 
   /** The slot under the player's finger, or -1. */
-  hover(variety: number) {
-    this.hovered = variety;
+  hover(slot: number) {
+    this.hovered = slot;
+  }
+  want(slots: number[]) {
+    this.wanted = slots;
   }
 
-  update(dt: number) {
-    for (const [variety, light] of this.lights) {
+  update(dt: number, now: number) {
+    for (const [slot, light] of this.lights) {
       const m = light.material;
       m.opacity *= Math.exp(-dt * 5);
-      if (variety === this.hovered && m.opacity < 0.3) {
-        m.color.set('#ffd34d');
-        m.opacity = 0.3;
+      const least = slot === this.hovered ? 0.3 : this.wanted.includes(slot) ? 0.32 + 0.16 * Math.sin(now / 160) : 0;
+      if (m.opacity < least) {
+        m.color.set(slot === this.hovered ? '#ffd34d' : '#ffb01f');
+        m.opacity = least;
       }
       light.visible = m.opacity > 0.01;
     }
   }
 }
+
+/** Homing sense: a pillar of light on each shelf that something is for, and an arrow towards the nearest. */
+export class Compass {
+  readonly group = new Group();
+  private pillars: Mesh[] = [];
+  private light = new MeshBasicMaterial({ color: '#ffb01f', transparent: true, opacity: 0.4, depthTest: false, depthWrite: false });
+  private arrow: Mesh;
+  private aim: Vector3 | null = null;
+
+  constructor() {
+    const shape = new Shape([[0, 1], [0.7, 0.1], [0.25, 0.1], [0.25, -0.8], [-0.25, -0.8], [-0.25, 0.1], [-0.7, 0.1]].map(([x, y]) => new Vector2(x, y)));
+    this.arrow = new Mesh(new ShapeGeometry(shape), new MeshBasicMaterial({ color: '#ffb01f', side: DoubleSide, depthTest: false, depthWrite: false, transparent: true }));
+    this.arrow.scale.setScalar(0.085);
+    this.arrow.renderOrder = 21;
+    this.group.add(this.arrow);
+    this.point([], null);
+  }
+
+  /** `towards` is the shelf the arrow is for, or null for no arrow. */
+  point(shelves: number[], towards: number | null) {
+    this.group.remove(...this.pillars);
+    this.pillars = shelves.map((shelf) => {
+      const { x, z } = SHELVES[shelf];
+      const pillar = new Mesh(PILLAR, this.light);
+      pillar.position.set(x, 1.5, z);
+      pillar.renderOrder = 20;
+      this.group.add(pillar);
+      return pillar;
+    });
+    this.aim = towards === null ? null : new Vector3(SHELVES[towards].x, 0, SHELVES[towards].z);
+    this.arrow.visible = !!this.aim;
+  }
+
+  update(camera: Camera, now: number, shown: boolean) {
+    this.group.visible = shown;
+    if (!shown) return;
+    this.light.opacity = 0.34 + 0.1 * Math.sin(now / 260);
+    if (!this.aim) return;
+    // Floats ahead of the player, lying flat and tipped up a little so that it can be read.
+    this.arrow.position.set(0, -0.3, -1).applyMatrix4(camera.matrixWorld);
+    const facing = Math.atan2(camera.position.x - this.aim.x, camera.position.z - this.aim.z);
+    this.arrow.quaternion.setFromAxisAngle(RIGHT, -1).premultiply(TURN.setFromAxisAngle(UP, facing - camera.rotation.y))
+      .premultiply(TILTED.setFromAxisAngle(RIGHT, 0.5)).premultiply(TURN.setFromAxisAngle(UP, camera.rotation.y));
+  }
+}
+const PILLAR = new CylinderGeometry(0.12, 0.12, 3, 12, 1, true);
+const RIGHT = new Vector3(1, 0, 0);
+const UP = new Vector3(0, 1, 0);
+const TURN = new Quaternion();
+const TILTED = new Quaternion();
 
 /** Frees everything under a group that this file or the room made. */
 export function dispose(group: Group) {

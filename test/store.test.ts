@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { BUDGET, PLAYER, SECTIONS, SHELF, STORE } from '../src/config.ts';
+import { BUDGET, PLAYER, REGISTER, SHELF, SHELVES, STACK, STORE } from '../src/config.ts';
+import { homes, newGame } from '../src/game.ts';
 import { HELD, Hands, Nearby, SHELVED } from '../src/sim/hands.ts';
-import { STORE_COUNT, sectionOf, stockOf, varietiesFor } from '../src/sim/items.ts';
-import { facing, rowOf, slotAt, slotsOf, spot, standing, toLocal } from '../src/sim/shelf.ts';
+import { STORE_COUNT, kindOf, stockOf, varietiesFor } from '../src/sim/items.ts';
+import { SLOTS, facing, kindAt, slotAt, slotsOf, spot, standing, toLocal, toWorld, widthOf } from '../src/sim/shelf.ts';
 import { STRIDE, bakeName } from '../src/sim/stock.ts';
+import { insideAny, sees } from '../src/sim/sight.ts';
 import { StoreWorld, initPhysics } from '../src/sim/world.ts';
 
 await initPhysics();
@@ -13,13 +15,13 @@ const varieties = varietiesFor(STORE_COUNT, 'store');
 const baked = new Float32Array(new Uint8Array(readFileSync(new URL(`../public/bake/${bakeName(STORE_COUNT, 'store')}`, import.meta.url))).buffer);
 const { halfX, halfZ, fixtures } = STORE;
 
-function setup(options: { dormant?: boolean; where?: Uint8Array } = {}) {
-  const { where, dormant = true } = options;
+function setup(options: { dormant?: boolean; where?: Uint8Array; claims?: number[] } = {}) {
+  const { where, claims = newGame().claims, dormant = true } = options;
   const world = new StoreWorld(varieties, baked, {
     asleep: !where, dormant: dormant && !where, room: STORE, away: where && ((i) => where[i] !== 0),
   });
   const hands = new Hands(world, varieties);
-  if (where) hands.restore(where);
+  if (where) hands.restore(where, claims);
   const run = (steps: number) => {
     for (let i = 0; i < steps; i++) {
       hands.step();
@@ -49,35 +51,62 @@ function setup(options: { dormant?: boolean; where?: Uint8Array } = {}) {
   return { world, hands, run, at, sound };
 }
 
-test('the stock fills every slot exactly, and there is about as much as the design asks for', () => {
-  assert.ok(STORE_COUNT > 2500 && STORE_COUNT <= 2600, String(STORE_COUNT));
-  SECTIONS.forEach((s, section) => {
-    const slots = slotsOf(section);
-    assert.equal(slots.length, s.columns * SHELF.boards.length);
-    for (const v of slots) assert.equal(varieties.filter((x) => x === v).length, stockOf(v));
-  });
+/** The varieties of a kind. */
+const allOf = (kind: string) => [...new Set(varieties)].filter((v) => kindOf(v) === kind).sort((a, b) => a - b);
+
+test('the stock fills every slot exactly', () => {
+  assert.ok(STORE_COUNT > 2500 && STORE_COUNT <= 3000, String(STORE_COUNT));
+  SHELVES.forEach((s, shelf) => assert.equal(slotsOf(shelf).length, s.columns * SHELF.boards.length));
+  for (const v of new Set(varieties)) assert.equal(varieties.filter((x) => x === v).length, stockOf(v));
 });
 
 test('no two places on a shelf overlap, and all are inside it', () => {
-  for (const [section, s] of SECTIONS.entries()) {
-    const all = slotsOf(section).flatMap((v) => Array.from({ length: stockOf(v) }, (_, n) => ({ v, at: spot(v, n) })));
-    const size = standing(all[0].v);
+  for (const [shelf, s] of SHELVES.entries()) {
+    const kinds = allOf(s.kind);
+    const size = standing(s.kind);
+    const all = slotsOf(shelf).flatMap((slot) => Array.from({ length: stockOf(kinds[0]) }, (_, n) => ({ slot, at: spot(slot, n) })));
     const local = all.map(({ at }) => [toLocal(s, at[0], at[2])[0], at[1], toLocal(s, at[0], at[2])[1]]);
-    all.forEach(({ v }, i) => {
+    all.forEach(({ slot }, i) => {
       const [x, y, z] = local[i];
-      assert.equal(slotAt(section, x, y), v);
-      assert.ok(Math.abs(x) + size[0] < SHELF.width / 2 && z + size[2] < 0 && z - size[2] > -SHELF.depth + 0.03, `${s.name} ${local[i]}`);
+      assert.equal(slotAt(shelf, x, y), slot);
+      assert.ok(Math.abs(x) + size[0] < widthOf(s) / 2 && z + size[2] < 0 && z - size[2] > -SHELF.depth + 0.03, `${s.kind} ${local[i]}`);
       for (let j = i + 1; j < all.length; j++) {
-        assert.ok(size.some((h, k) => Math.abs(local[i][k] - local[j][k]) >= h * 2 - 1e-6), `${s.name}: ${local[i]} and ${local[j]}`);
+        assert.ok(size.some((h, k) => Math.abs(local[i][k] - local[j][k]) >= h * 2 - 1e-6), `${s.kind}: ${local[i]} and ${local[j]}`);
       }
-      const q = facing(v);
-      assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-9);
+      assert.ok(Math.abs(Math.hypot(...facing(kinds[0], slot)) - 1) < 1e-9);
     });
     // The bottom board's stacks fit under the top one.
     const top = Math.max(...local.filter(([, y]) => y < SHELF.boards[0]).map(([, y]) => y)) + size[1];
-    assert.ok(top < SHELF.boards[0] - 0.1, `${s.name} stacks up to ${top}`);
-    assert.ok(rowOf(s) >= 9 && rowOf(s) <= 16);
+    assert.ok(top < SHELF.boards[0] - 0.1, `${s.kind} stacks up to ${top}`);
   }
+  assert.ok(Object.keys(STACK).every((kind) => SHELVES.some((s) => s.kind === kind)));
+});
+
+test('every shelf and the register can be walked up to, and no two pieces of furniture overlap', () => {
+  const step = 0.1;
+  const key = (x: number, z: number) => `${Math.round(x / step)},${Math.round(z / step)}`;
+  const free = (x: number, z: number) =>
+    Math.abs(x) < halfX - PLAYER.radius && Math.abs(z) < halfZ - PLAYER.radius && !insideAny(fixtures, x, z, PLAYER.radius);
+  const seen = new Set([key(STORE.start.x, STORE.start.z)]);
+  const queue: [number, number][] = [[STORE.start.x, STORE.start.z]];
+  for (const [x, z] of queue) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const [nx, nz] = [x + dx * step, z + dz * step];
+      if (!free(nx, nz) || seen.has(key(nx, nz))) continue;
+      seen.add(key(nx, nz));
+      queue.push([nx, nz]);
+    }
+  }
+  SHELVES.forEach((s, shelf) => {
+    const front = Array.from({ length: 9 }, (_, n) => toWorld(s, [((n - 4) / 8) * widthOf(s), 0, SHELF.dockDistance - 0.15]));
+    assert.ok(front.every(([x, , z]) => seen.has(key(x, z))), `shelf ${shelf}, ${s.kind}`);
+  });
+  assert.ok(seen.has(key(REGISTER.x, REGISTER.z - REGISTER.halfZ - 0.5)));
+  // No sealed-off corners either. Candy in there could never be put away.
+  for (let x = -halfX + 0.4; x < halfX; x += 0.2) for (let z = -halfZ + 0.4; z < halfZ; z += 0.2) {
+    if (free(x, z)) assert.ok(seen.has(key(x, z)), `cannot get to ${x} ${z}`);
+  }
+  assert.ok(new Set(SHELVES.map((s) => s.yaw)).size === 4, 'some facing each way');
 });
 
 test('the bake is asleep, reachable, and light enough for a phone', () => {
@@ -87,7 +116,8 @@ test('the bake is asleep, reachable, and light enough for a phone', () => {
   sound();
   // The heaviest place to stand.
   let most = 0;
-  for (let x = -7; x <= 7; x += 2) for (let z = -4; z <= 4; z += 2) {
+  for (let x = -9; x <= 9; x += 2) for (let z = -7; z <= 7; z += 2) {
+    if (insideAny(fixtures, x, z, PLAYER.radius)) continue;
     world.player.x = x;
     world.player.z = z;
     run(24);
@@ -122,39 +152,105 @@ for (const dormant of [true, false]) {
   });
 }
 
-test('a whole section can be shelved, forty at a time, and the rest stays sound', () => {
+test('a slot goes to the first right piece, and nothing wrong ever gets in', () => {
+  const { world, hands, run } = setup();
+  const bars = SLOTS.flatMap((_, slot) => (kindAt(slot) === 'bar' ? [slot] : []));
+  const gum = SLOTS.findIndex((_, slot) => kindAt(slot) === 'gum');
+  const [one, two] = allOf('bar').map((v) => Array.from(varieties.keys()).filter((i) => varieties[i] === v));
+  const from: [number, number, number] = [0, 1, 0];
+  for (const i of [one[0], one[1], two[0], two[1]]) assert.ok(hands.grab(i));
+  run(30);
+  assert.ok(!hands.shelve(one[0], gum, from), 'a bar in with the gum');
+  assert.ok(hands.shelve(one[0], bars[3], from));
+  // Before the first has even landed.
+  assert.ok(!hands.shelve(two[0], bars[3], from), 'two sorts in one slot');
+  assert.ok(!hands.shelve(one[1], bars[0], from), 'one sort in two slots');
+  assert.ok(hands.shelve(one[1], bars[3], from));
+  assert.ok(hands.shelve(two[0], bars[0], from));
+  run(30);
+  assert.deepEqual(hands.basket, [two[1]]);
+  assert.deepEqual(hands.placed.map((p) => [p.slot, p.count]).sort(), [[bars[0], 1], [bars[3], 1], [bars[3], 2]].sort());
+  world.free();
+});
+
+test('a whole kind can be shelved, forty at a time, and the rest stays sound', () => {
   const { world, hands, run, sound } = setup();
   hands.capacity = 40;
-  const mine = Array.from(varieties.keys()).filter((i) => sectionOf(varieties[i]) === 3);
+  const slots = SLOTS.flatMap((_, slot) => (kindAt(slot) === 'taffy' ? [slot] : []));
+  const kinds = allOf('taffy');
+  const slotFor = (i: number) => slots[kinds.indexOf(varieties[i])];
+  const mine = Array.from(varieties.keys()).filter((i) => kindOf(varieties[i]) === 'taffy');
   for (let n = 0; n < mine.length; n += 40) {
     for (const i of mine.slice(n, n + 40)) assert.ok(hands.grab(i));
     run(20);
-    for (const i of mine.slice(n, n + 40)) assert.ok(hands.shelve(i, [0, 1, 0]));
-    assert.ok(!hands.shelve(mine[n], [0, 1, 0]), 'shelved twice');
+    for (const i of mine.slice(n, n + 40)) assert.ok(hands.shelve(i, slotFor(i), [0, 1, 0]));
+    assert.ok(!hands.shelve(mine[n], slotFor(mine[n]), [0, 1, 0]), 'shelved twice');
     run(16);
   }
   assert.equal(hands.placed.length, mine.length);
-  for (const v of slotsOf(3)) assert.ok(hands.placed.some((p) => p.slot === v && p.count === stockOf(v)));
+  for (const v of kinds) assert.ok(hands.placed.some((p) => p.slot === slots[kinds.indexOf(v)] && p.count === stockOf(v)));
   sound();
   world.free();
 });
 
 test('a store with pieces gone from it settles with nothing left hanging', () => {
-  // As from a save code: two sections shelved, five pieces held, the rest where the earthquake left it.
-  const where = varieties.map((v) => (sectionOf(v) === 0 || sectionOf(v) === 2 ? SHELVED : 0));
+  // As from a save code: two kinds shelved, five pieces held, the rest where the earthquake left it.
+  const where = varieties.map((v) => (['bar', 'mint'].includes(kindOf(v)) ? SHELVED : 0));
   Array.from(varieties.keys()).filter((i) => !where[i]).slice(0, 5).forEach((i) => (where[i] = HELD));
-  const { world, hands, run, at, sound } = setup({ where });
+  const claims = newGame().claims;
+  for (const v of [...allOf('bar'), ...allOf('mint')]) claims[homes({ ...newGame(), claims }, v).at(-1)!] = v;
+  const { world, hands, run, at, sound } = setup({ where, claims });
   assert.equal(hands.basket.length, 5);
   run(10);
   sound();
-  const first = Array.from(varieties.keys()).find((i) => varieties[i] === 0)!;
-  spot(0, 0).forEach((n, k) => assert.ok(Math.abs(at(first)[k] - n) < 1e-5));
+  const bar = allOf('bar')[0];
+  const first = Array.from(varieties.keys()).find((i) => varieties[i] === bar)!;
+  spot(claims.indexOf(bar), 0).forEach((n, k) => assert.ok(Math.abs(at(first)[k] - n) < 1e-5));
   // Held ones go on from where they were.
   hands.capacity = 5;
   assert.ok(!hands.grab(Array.from(varieties.keys()).find((i) => world.lying(i))!));
-  assert.ok(hands.shelve(hands.basket[0], [0, 1, 0]));
+  const slot = homes({ ...newGame(), claims }, varieties[hands.basket[0]])[0];
+  assert.ok(hands.shelve(hands.basket[0], slot, [0, 1, 0]));
   run(20);
-  assert.equal(hands.placed[0].count, 1);
+  assert.deepEqual(hands.placed, [{ slot, count: 1 }]);
+  world.free();
+});
+
+test('the magnet does not pull through walls, and takes no more than it was bought for', () => {
+  const { world, hands, run, at } = setup();
+  hands.capacity = 40;
+  hands.reach = 2.2;
+  hands.pull = 3;
+  const { player } = world;
+  // Hard against a wall, looking at it.
+  player.x = 6 + 0.07 + PLAYER.radius + 0.02;
+  player.z = -3;
+  run(30);
+  assert.equal(hands.magnet(5.2, -3), 3);
+  hands.pull = 20;
+  const before = new Map(Array.from(varieties.keys()).map((i) => [i, [...at(i)] as [number, number, number]]));
+  hands.magnet(5.2, -3);
+  run(60);
+  assert.ok(hands.basket.length > 3);
+  for (const i of hands.basket.slice(3)) assert.ok(sees(fixtures, [player.x, PLAYER.eye, player.z], before.get(i)!), `piece ${i} came through the wall`);
+  world.free();
+});
+
+test('things tipped out against a wall land on the near side of it', () => {
+  const { world, hands, run, at, sound } = setup();
+  hands.capacity = 12;
+  for (let i = 0; i < 12; i++) hands.grab(i);
+  run(20);
+  world.player.x = 6.4;
+  world.player.z = -3;
+  hands.tip(5.8, -3);
+  run(60);
+  // They will not lie still under the player's feet.
+  world.wish.x = 1;
+  run(30);
+  world.wish.x = 0;
+  for (let i = 0; i < 12; i++) assert.ok(at(i)[0] > 6.07, `piece ${i} landed at ${at(i)}`);
+  sound();
   world.free();
 });
 
