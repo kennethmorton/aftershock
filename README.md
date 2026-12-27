@@ -235,6 +235,9 @@ All of these were learned the slow way, against Rapier 0.21.
 - **A spill of marbles is one big touching group** if you are careless about what counts as touching. They get a real
   distance test (`closeGroups` in `world.ts`), and no ring of pinned ones round the player, or every step wakes all 400.
 - **The bowl is the first jar.** Until it is full, that jar's numbers are the bowl's.
+- **Leaving a shelf never turns the camera.** It used to, to face the mess, and people lost their bearings. The player walks
+  backwards instead, since the camera would otherwise end up closer to the shelf than it was. Keep `leaveSeconds` slower than
+  the feet, or it dips towards the shelf on the way.
 - **The size of the screen is checked every frame,** not when the browser says that it has changed. iPhones say so too early when
   they are turned, and the picture ends up stretched.
 - **Shadows are only on the floor,** and share the candy's own list of positions, so they cost draw calls but nothing per piece.

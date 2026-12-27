@@ -118,6 +118,26 @@ test('every shelf, price tag and the register can be walked up to, and no two pi
   assert.ok(new Set(SHELVES.map((s) => `${Math.round(Math.sin(s.yaw))} ${Math.round(Math.cos(s.yaw))}`)).size === 4, 'some facing each way');
 });
 
+test('there is room to step back from every rack, for anybody', () => {
+  // The first shoes and the best ones.
+  for (const speed of [PLAYER.speed, 6]) {
+    const { world, run } = setup();
+    world.speed = speed;
+    SHELVES.forEach((shelf, n) => {
+      const [x, , z] = toWorld(shelf, [0, 0, 0.6]);
+      Object.assign(world.player, { x, z });
+      const out = () => toLocal(shelf, world.player.x, world.player.z)[1];
+      for (let i = 0; i < SHELF.leaveSeconds * 60 && out() < SHELF.leaveDistance; i++) {
+        Object.assign(world.wish, { x: Math.sin(shelf.yaw), z: Math.cos(shelf.yaw) });
+        run(1);
+      }
+      Object.assign(world.wish, { x: 0, z: 0 });
+      assert.ok(out() > 1.2, `${shelf.kind} rack ${n} only lets go to ${out().toFixed(2)}`);
+      assert.ok(!insideAny(fixtures, world.player.x, world.player.z, PLAYER.radius - 0.02), `rack ${n} backs into something`);
+    });
+  }
+});
+
 test('the bake is asleep, reachable, and light enough for a phone', () => {
   const { world, run, sound } = setup();
   run(30);

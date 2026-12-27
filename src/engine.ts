@@ -148,10 +148,10 @@ export class Engine {
   private sorting = 0;
   /** Going straight from one rack to the one beside it: which it was, and how far along the camera is. */
   private from = { shelf: 0, at: 1 };
-  /** The way the player will face on leaving the shelf. */
-  private wayBack = 0;
   /** Off after leaving the shelf, until the player has walked away from it. */
   private canDock = true;
+  /** Walking backwards from a shelf, and for how many more seconds. */
+  private backing = { shelf: 0, left: 0 };
   private wasCaptured = false;
   private leaving = 0;
   /** Time played since the last save was read. */
@@ -259,6 +259,7 @@ export class Engine {
     this.walked = 0;
     this.where = saved ? saved.where.slice() : new Uint8Array(load.count);
     this.canDock = true;
+    this.backing.left = 0;
     this.tilt.reset();
     this.sent.clear();
     this.coming.fill(0);
@@ -565,7 +566,7 @@ export class Engine {
     // Tapping a shelf with something in the basket walks up to it, if it is only a step away.
     if (this.playing && this.held) {
       const shelf = this.shelfUnder(x, y);
-      if (shelf >= 0) return this.dock(shelf, this.controls.yaw + Math.PI);
+      if (shelf >= 0) return this.dock(shelf);
     }
     // Tapping a label from further off means "I want more of those".
     if (this.playing && this.lookFor(this.slotSeen(x, y))) return;
@@ -953,12 +954,11 @@ export class Engine {
     return this.state.cells.filter((c): c is number => c !== null && (valueOf(this.state.game, 'tidy') < 2 || this.fitsOn(c, shelf)));
   }
 
-  private dock(shelf: number, back: number) {
+  private dock(shelf: number) {
     this.wasCaptured = this.controls.captured;
     if (this.wasCaptured) document.exitPointerLock();
     this.controls.release();
     this.controls.still = true;
-    this.wayBack = back;
     this.view.dockAt(shelf);
     this.view.racks!.detail(shelf);
     this.view.endReveal();
@@ -1010,13 +1010,15 @@ export class Engine {
     this.guide();
   }
 
-  /** Steps away from the shelf, turned round to face the mess again if `turn` is set. */
-  undock = (turn = true) => {
-    if (this.state.docked === null) return;
+  /** Steps away from the shelf, still facing it. Turning people round to face the mess made them lose their bearings. */
+  undock = () => {
+    const { docked } = this.state;
+    if (docked === null) return;
     clearTimeout(this.leaving);
     this.controls.still = false;
     this.controls.release();
-    if (turn) this.controls.yaw = this.wayBack;
+    this.controls.yaw = SHELVES[docked].yaw;
+    this.backing = { shelf: docked, left: SHELF.leaveSeconds };
     this.controls.pitch = TILT.level;
     this.tilt.reset();
     this.canDock = false;
@@ -1242,7 +1244,7 @@ export class Engine {
   private key = (code: string) => {
     if (this.playing) {
       if (this.state.docked !== null) {
-        if (['KeyS', 'ArrowDown', 'Escape'].includes(code)) this.undock(false);
+        if (['KeyS', 'ArrowDown', 'Escape'].includes(code)) this.undock();
       } else if (code === 'KeyG') {
         if (this.state.goals) this.carryOn();
         else if (!this.busy) this.showGoals();
@@ -1276,7 +1278,8 @@ export class Engine {
     if (!this.playback || document.hidden) return;
     this.keepShape();
 
-    const wish = this.controls.wish();
+    const meant = this.controls.wish();
+    const wish = this.backwards(ms / 1000, meant);
     if (wish.x !== this.lastWish.x || wish.z !== this.lastWish.z) {
       this.lastWish = wish;
       this.send({ type: 'input', ...wish });
@@ -1287,7 +1290,7 @@ export class Engine {
     this.playback.advance(Math.min(ms, 250) / 1000, this.view.place);
     if (this.state.job) this.faceForward(player.x - fromX, player.z - fromZ, ms / 1000);
     this.walked += Math.hypot(player.x - fromX, player.z - fromZ);
-    if (this.playing) this.play(ms / 1000, wish);
+    if (this.playing) this.play(ms / 1000, meant);
     const eye = eyePose(player, this.controls.yaw, this.controls.pitch);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const s = this.swing;
@@ -1312,6 +1315,17 @@ export class Engine {
     }
   };
 
+  /** Where to walk: wherever the player says, or else back from the shelf they have just left, until all of it is in view. */
+  private backwards(dt: number, wish: { x: number; z: number }) {
+    const { backing } = this;
+    if (backing.left <= 0) return wish;
+    const { player } = this.playback!;
+    const shelf = SHELVES[backing.shelf];
+    backing.left -= dt;
+    if (wish.x || wish.z || this.busy || this.state.docked !== null || toLocal(shelf, player.x, player.z)[1] >= SHELF.leaveDistance) backing.left = 0;
+    return backing.left > 0 ? { x: Math.sin(shelf.yaw), z: Math.cos(shelf.yaw) } : wish;
+  }
+
   /** The game's share of a frame: walking up to the shelf, and the camera's own ideas. */
   private play(dt: number, wish: { x: number; z: number }) {
     const { player, poses } = this.playback!;
@@ -1326,7 +1340,7 @@ export class Engine {
     }
     if (!this.busy && dt < 1) this.playedMs += dt * 1000;
     if (docked !== null) this.sorting = docked;
-    this.swing = Math.min(1, Math.max(0, this.swing + (docked !== null ? dt : -dt) / SHELF.dockSeconds));
+    this.swing = Math.min(1, Math.max(0, this.swing + (docked !== null ? dt / SHELF.dockSeconds : -dt / SHELF.leaveSeconds)));
     this.ambience.update(dt, { ...player, yaw: this.controls.yaw, stirred: this.last?.moved ?? 0, round: this.round, fixed: this.state.game.fixed });
     this.teach(dt);
     if (docked !== null || this.busy) return;
@@ -1349,7 +1363,7 @@ export class Engine {
       // Has to be meant. The aisles are narrow, and people brush past.
       const into = -(wish.x * Math.sin(yaw) + wish.z * Math.cos(yaw));
       this.pushing = into > 0.6 ? this.pushing + dt : 0;
-      if (this.pushing > 0.1) return this.dock(near, Math.atan2(wish.x, wish.z));
+      if (this.pushing > 0.1) return this.dock(near);
     } else this.pushing = 0;
     // A mouse is quick enough to look down with. This is for thumbs.
     if (this.controls.captured) return;

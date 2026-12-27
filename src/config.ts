@@ -45,7 +45,11 @@ export const SHELF = {
   placeSteps: 13,
   /** How far in front of the shelf walking up to it starts sorting. */
   dockDistance: 0.75,
-  /** Seconds the camera takes to swing in and out of the sorting view. */
+  /** How far back leaving it takes the player, if there is room. */
+  leaveDistance: 1.4,
+  /** Seconds that takes, for the camera too. Any quicker and it gets ahead of the feet, and dips towards the shelf. */
+  leaveSeconds: 0.7,
+  /** Seconds the camera takes to swing in to the sorting view. */
   dockSeconds: 0.4,
 };
 
