@@ -291,6 +291,40 @@ test('the magnet does not pull through walls, and takes no more than it was boug
 const RADIUS = 0.018;
 const middleOf = (jar: number): [number, number, number] => [jarAt(jar)[0], jarAt(jar)[1] + JARS.height / 2, jarAt(jar)[2]];
 
+test('a lollipop can be reached past, but not walked through or dropped into', () => {
+  const lollipops = fixtures.filter((f) => f.look === 'lollipop');
+  assert.equal(lollipops.length, 3);
+  for (const f of lollipops) {
+    const { world, hands, run, at } = setup();
+    Object.assign(hands, { capacity: 40, pull: 40 });
+    const { player } = world;
+    // Along the wall that it stands by, with it square in the way.
+    const [ax, az] = Math.abs(f.x) > 9 ? [0, 1] : [1, 0];
+    const side = insideAny(fixtures, f.x - ax * 0.8, f.z - az * 0.8, PLAYER.radius) ? 1 : -1;
+    Object.assign(player, { x: f.x + ax * side * 0.8, z: f.z + az * side * 0.8 });
+    run(5);
+    const behind = (i: number) => {
+      const [x, , z] = at(i);
+      return ((x - f.x) * ax + (z - f.z) * az) * -side > f.halfX && Math.abs((x - f.x) * az + (z - f.z) * ax) < f.halfX;
+    };
+    const there = [...varieties.keys()].filter((i) => behind(i) && !isRound(varieties[i]) && Math.hypot(at(i)[0] - player.x, at(i)[2] - player.z) < 2);
+    assert.ok(hands.magnet(f.x - ax * side * 0.6, f.z - az * side * 0.6) > 0);
+    run(90);
+    if (there.length) assert.ok(there.some((i) => hands.basket.includes(i)), `nothing came past the one at ${f.x}`);
+    // Tipping out over it leaves nothing inside.
+    hands.tip(f.x, f.z);
+    run(240);
+    for (let i = 0; i < world.count; i++) {
+      const [x, y, z] = at(i);
+      if (world.lying(i)) assert.ok(y > f.height || Math.abs(x - f.x) > f.halfX || Math.abs(z - f.z) > f.halfZ, `piece ${i} is in the lollipop`);
+    }
+    Object.assign(world.wish, { x: -ax * side, z: -az * side });
+    run(60);
+    assert.ok(!insideAny(fixtures, player.x, player.z, 0), 'walked through it');
+    world.free();
+  }
+});
+
 test('every place in a jar and in the bowl is inside it and clear of the others', () => {
   const pots = [...Array.from({ length: JARS.count }, (_, jar) => Array.from({ length: JARS.holds }, (_, n) => inJar(jar, n))), Array.from({ length: JARS.bowl }, (_, n) => inJar(0, n, true))];
   pots.forEach((all, jar) => {

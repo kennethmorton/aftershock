@@ -2,10 +2,14 @@
 // for it has to ask here first.
 import type { Fixture } from '../config.ts';
 
-/** How far along a ray the first piece of furniture is, or Infinity. */
+/**
+ * How far along a ray the first piece of furniture is, or Infinity. Not a lollipop: it takes up a good half metre
+ * of floor, but what can be seen of it is a stick, and nobody expects a stick to stop a magnet.
+ */
 export function furnitureAt(fixtures: Fixture[], from: ArrayLike<number>, dir: ArrayLike<number>): number {
   let first = Infinity;
   for (const f of fixtures) {
+    if (f.look === 'lollipop') continue;
     let near = 0;
     let far = Infinity;
     const low = [f.x - f.halfX, 0, f.z - f.halfZ];
